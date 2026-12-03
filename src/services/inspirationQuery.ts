@@ -34,15 +34,15 @@ const COLOR_DICTIONARY: KeywordEntry[] = [
 
 const ITEM_DICTIONARY: KeywordEntry[] = [
   { label: 'çanta', patterns: ['çanta', 'canta', 'clutch', 'tote'] },
-  { label: 'kazak', patterns: ['kazak', 'triko', 'boğazlı', 'bogazli'] },
-  { label: 'gömlek', patterns: ['gömlek', 'gomlek'] },
+  { label: 'kazak', patterns: ['kazak', 'kazağ', 'kazag', 'triko', 'boğazlı', 'bogazli'] },
+  { label: 'gömlek', patterns: ['gömlek', 'gomlek', 'gömleğ', 'gomleg'] },
   { label: 'bluz', patterns: ['bluz'] },
   { label: 'pantolon', patterns: ['pantolon', 'jean'] },
   { label: 'ceket', patterns: ['ceket', 'blazer'] },
   { label: 'palto', patterns: ['palto', 'kaban'] },
   { label: 'trençkot', patterns: ['trençkot', 'trenckot'] },
   { label: 'elbise', patterns: ['elbise'] },
-  { label: 'etek', patterns: ['etek'] },
+  { label: 'etek', patterns: ['etek', 'eteğ', 'eteg'] },
   { label: 'ayakkabı', patterns: ['ayakkabı', 'ayakkabi', 'loafer', 'sneaker', 'spor ayakkabı'] },
   { label: 'bot', patterns: ['bot'] },
   { label: 'çizme', patterns: ['çizme', 'cizme'] },

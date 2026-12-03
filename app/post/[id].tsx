@@ -18,6 +18,7 @@ import { AppText, Avatar } from '@/components/ui';
 import { shouldShowInspirationForPostType } from '@/services/inspirationService';
 import { useAuthStore } from '@/store/authStore';
 import { applyPostInteractions, mergePostComments, useFeedStore } from '@/store/feedStore';
+import { useStylistStore } from '@/store/stylistStore';
 import { colors, fonts, radius, spacing } from '@/theme';
 import type { CommentWithAuthor } from '@/types/models';
 import { formatRelativeTime } from '@/utils/relativeTime';
@@ -148,6 +149,26 @@ export default function PostDetailScreen() {
                   if (viewerId) toggleLike(post.id, viewerId);
                 }}
               />
+
+              {shouldShowInspirationForPostType(post.type) ? (
+                <Pressable
+                  onPress={() => {
+                    const prompt = [post.question?.trim(), post.caption?.trim()]
+                      .filter(Boolean)
+                      .join(' — ');
+                    useStylistStore.getState().setDraftInput(prompt, post.id);
+                    router.push('/(tabs)/stylist');
+                  }}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [styles.askStylistBtn, pressed && { opacity: 0.78 }]}
+                >
+                  <Ionicons name="sparkles-outline" size={18} color={colors.brown} />
+                  <AppText variant="caption" style={styles.askStylistText}>
+                    Stilistten fikir al
+                  </AppText>
+                  <Ionicons name="chevron-forward" size={16} color={colors.brownSoft} />
+                </Pressable>
+              ) : null}
 
               <View style={styles.commentsSection}>
                 <View style={styles.commentsHeader}>
@@ -324,6 +345,23 @@ const styles = StyleSheet.create({
     paddingTop: spacing.md,
     paddingBottom: spacing.xl,
     gap: spacing.lg,
+  },
+  askStylistBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 13,
+    borderRadius: radius.md,
+    backgroundColor: colors.beige,
+    borderWidth: 1,
+    borderColor: colors.beigeDeep,
+  },
+  askStylistText: {
+    flex: 1,
+    fontFamily: fonts.bodyMedium,
+    fontSize: 14,
+    color: colors.black,
   },
   commentsSection: {
     gap: spacing.md,

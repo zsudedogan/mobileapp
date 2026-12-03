@@ -85,15 +85,26 @@ export default function HomeScreen() {
             <AppText variant="quote" muted>Bugün ne giysem?</AppText>
           </View>
 
-          <Pressable
-            onPress={() => router.push('/(tabs)/create')}
-            accessibilityRole="button"
-            accessibilityLabel="Yeni gönderi oluştur"
-            style={({ pressed }) => [styles.newPostButton, pressed && styles.newPostPressed]}
-          >
-            <Ionicons name="add" size={18} color={colors.white} />
-            <AppText variant="caption" style={styles.newPostLabel}>Yeni</AppText>
-          </Pressable>
+          <View style={styles.topActions}>
+            <Pressable
+              onPress={() => router.push('/(tabs)/stylist')}
+              accessibilityRole="button"
+              accessibilityLabel="AI Stylist’i aç"
+              style={({ pressed }) => [styles.aiButton, pressed && styles.newPostPressed]}
+            >
+              <Ionicons name="sparkles-outline" size={18} color={colors.brown} />
+            </Pressable>
+
+            <Pressable
+              onPress={() => router.push('/(tabs)/create')}
+              accessibilityRole="button"
+              accessibilityLabel="Yeni gönderi oluştur"
+              style={({ pressed }) => [styles.newPostButton, pressed && styles.newPostPressed]}
+            >
+              <Ionicons name="add" size={18} color={colors.white} />
+              <AppText variant="caption" style={styles.newPostLabel}>Yeni</AppText>
+            </Pressable>
+          </View>
         </View>
 
         <WeatherCard refreshKey={weatherRefreshKey} />
@@ -188,6 +199,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.md,
+  },
+  topActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  aiButton: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   newPostButton: {
     flexDirection: 'row',
