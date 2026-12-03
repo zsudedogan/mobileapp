@@ -1,0 +1,214 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
+import { router } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { PostCard } from '@/components/feed/PostCard';
+import { AppText, Button, PlannedSection } from '@/components/ui';
+import { WeatherCard } from '@/components/weather/WeatherCard';
+import { APP_NAME } from '@/config/app';
+import { useAuthStore } from '@/store/authStore';
+import { applyPostInteractions, useFeedStore } from '@/store/feedStore';
+import { colors, fonts, radius, spacing } from '@/theme';
+import type { FeedPost } from '@/types/models';
+
+export default function HomeScreen() {
+  const user = useAuthStore((s) => s.user);
+  const viewerId = user?.id;
+
+  const basePosts = useFeedStore((s) => s.basePosts);
+  const likedByUser = useFeedStore((s) => s.likedByUser);
+  const addedComments = useFeedStore((s) => s.addedComments);
+  const loading = useFeedStore((s) => s.loading);
+  const refreshing = useFeedStore((s) => s.refreshing);
+  const error = useFeedStore((s) => s.error);
+  const loadFeed = useFeedStore((s) => s.loadFeed);
+  const toggleLike = useFeedStore((s) => s.toggleLike);
+
+  const [weatherRefreshKey, setWeatherRefreshKey] = useState(0);
+
+  useEffect(() => {
+    if (viewerId) {
+      loadFeed(viewerId);
+    }
+  }, [viewerId, loadFeed]);
+
+  const posts = useMemo(
+    () => basePosts.map((post) => applyPostInteractions(post, viewerId, likedByUser, addedComments)),
+    [basePosts, viewerId, likedByUser, addedComments],
+  );
+
+  const onRefresh = useCallback(() => {
+    setWeatherRefreshKey((k) => k + 1);
+    if (viewerId) {
+      loadFeed(viewerId, { refresh: true });
+    }
+  }, [viewerId, loadFeed]);
+
+  const renderItem = useCallback(
+    ({ item }: { item: FeedPost }) => (
+      <PostCard
+        post={item}
+        onPress={() => router.push({ pathname: '/post/[id]', params: { id: item.id } })}
+        onToggleLike={() => {
+          if (viewerId) toggleLike(item.id, viewerId);
+        }}
+      />
+    ),
+    [viewerId, toggleLike],
+  );
+
+  const header = useMemo(
+    () => (
+      <View style={styles.headerBlock}>
+        <View style={styles.topBar}>
+          <View style={{ gap: 2 }}>
+            <AppText variant="display">{APP_NAME}</AppText>
+            <AppText variant="quote" muted>Bugün ne giysem?</AppText>
+          </View>
+
+          <Pressable
+            onPress={() => router.push('/(tabs)/create')}
+            accessibilityRole="button"
+            accessibilityLabel="Yeni gönderi oluştur"
+            style={({ pressed }) => [styles.newPostButton, pressed && styles.newPostPressed]}
+          >
+            <Ionicons name="add" size={18} color={colors.white} />
+            <AppText variant="caption" style={styles.newPostLabel}>Yeni</AppText>
+          </Pressable>
+        </View>
+
+        <WeatherCard refreshKey={weatherRefreshKey} />
+
+        <PlannedSection
+          icon="aperture-outline"
+          title="Story alanı"
+          description="Takip ettiklerinin story'leri ve anketleri."
+          step={6}
+        />
+
+        <View style={styles.feedHeadingRow}>
+          <AppText variant="heading">Akış</AppText>
+          <AppText variant="caption" muted>Demo içerik</AppText>
+        </View>
+      </View>
+    ),
+    [weatherRefreshKey],
+  );
+
+  const emptyComponent = useMemo(() => {
+    if (loading) {
+      return (
+        <View style={styles.stateBox}>
+          <ActivityIndicator color={colors.brown} />
+          <AppText variant="caption" muted>Kombinler yükleniyor…</AppText>
+        </View>
+      );
+    }
+
+    if (error) {
+      return (
+        <View style={styles.stateBox}>
+          <Ionicons name="alert-circle-outline" size={26} color={colors.brown} />
+          <AppText variant="heading">Akış yüklenemedi</AppText>
+          <AppText variant="caption" muted style={styles.centerText}>{error}</AppText>
+          {viewerId ? (
+            <View style={{ marginTop: spacing.xs }}>
+              <Button label="Tekrar dene" variant="secondary" onPress={() => loadFeed(viewerId)} />
+            </View>
+          ) : null}
+        </View>
+      );
+    }
+
+    return (
+      <View style={styles.stateBox}>
+        <Ionicons name="sparkles-outline" size={26} color={colors.brown} />
+        <AppText variant="heading">Henüz kombin yok</AppText>
+        <AppText variant="caption" muted style={styles.centerText}>
+          Takip ettiğin kişilerin kombinleri ve soruların burada görünecek.
+        </AppText>
+      </View>
+    );
+  }, [loading, error, viewerId, loadFeed]);
+
+  return (
+    <SafeAreaView edges={['top']} style={styles.safe}>
+      <FlatList
+        data={posts}
+        keyExtractor={(item) => item.id}
+        renderItem={renderItem}
+        ListHeaderComponent={header}
+        ListEmptyComponent={emptyComponent}
+        contentContainerStyle={styles.listContent}
+        ItemSeparatorComponent={() => <View style={{ height: spacing.lg }} />}
+        showsVerticalScrollIndicator={false}
+        removeClippedSubviews
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={colors.brown}
+          />
+        }
+      />
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: {
+    flex: 1,
+    backgroundColor: colors.cream,
+  },
+  listContent: {
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.xxl,
+  },
+  headerBlock: {
+    gap: spacing.md,
+    marginBottom: spacing.md,
+  },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.md,
+  },
+  newPostButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 14,
+    height: 38,
+    borderRadius: radius.pill,
+    backgroundColor: colors.black,
+  },
+  newPostPressed: {
+    opacity: 0.8,
+  },
+  newPostLabel: {
+    color: colors.white,
+    fontFamily: fonts.bodyMedium,
+    fontSize: 13,
+  },
+  feedHeadingRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    marginTop: spacing.xs,
+  },
+  stateBox: {
+    alignItems: 'center',
+    gap: spacing.sm,
+    padding: spacing.xl,
+    borderRadius: radius.lg,
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  centerText: {
+    textAlign: 'center',
+  },
+});
