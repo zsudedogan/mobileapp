@@ -13,7 +13,9 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { PostCard } from '@/components/feed/PostCard';
+import { InspirationSection } from '@/components/inspiration';
 import { AppText, Avatar } from '@/components/ui';
+import { shouldShowInspirationForPostType } from '@/services/inspirationService';
 import { useAuthStore } from '@/store/authStore';
 import { applyPostInteractions, mergePostComments, useFeedStore } from '@/store/feedStore';
 import { colors, fonts, radius, spacing } from '@/theme';
@@ -167,6 +169,13 @@ export default function PostDetailScreen() {
                   </View>
                 )}
               </View>
+
+              {shouldShowInspirationForPostType(post.type) ? (
+                <InspirationSection
+                  queryText={`${post.question ?? ''} ${post.caption}`}
+                  postType={post.type}
+                />
+              ) : null}
             </ScrollView>
 
             {/* Yorum yazma alanı */}
