@@ -1,5 +1,6 @@
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Image } from 'expo-image';
+import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { AppText, Avatar } from '@/components/ui';
 import { colors, fonts, radius, spacing } from '@/theme';
@@ -20,6 +21,10 @@ export function PostCard({ post, onPress, onToggleLike, onPressComment }: Props)
   const imageUri = post.imageUrls[0];
   const timeLabel = formatRelativeTime(post.createdAt);
   const typeLabel = getPostTypeLabel(post.type);
+
+  const openAuthorProfile = () => {
+    router.push({ pathname: '/user/[username]', params: { username: post.author.username } });
+  };
 
   const imageBlock = imageUri ? (
     <View style={styles.imageWrapper}>
@@ -48,13 +53,14 @@ export function PostCard({ post, onPress, onToggleLike, onPressComment }: Props)
 
   return (
     <View style={styles.card}>
-      {/* Üst başlık: yazar avatarı, kullanıcı adı, zaman ve gönderi türü etiketi */}
-      <Pressable
-        disabled={!onPress}
-        onPress={onPress}
-        style={styles.header}
-      >
-        <View style={styles.authorRow}>
+      {/* Üst başlık: yazar avatarı ve kullanıcı adı (profiline gider), zaman ve gönderi türü etiketi */}
+      <View style={styles.header}>
+        <Pressable
+          onPress={openAuthorProfile}
+          accessibilityRole="button"
+          accessibilityLabel={`@${post.author.username} profiline git`}
+          style={({ pressed }) => [styles.authorRow, pressed && { opacity: 0.72 }]}
+        >
           <Avatar uri={post.author.avatarUrl} name={post.author.displayName || post.author.username} size={36} />
           <View style={styles.authorMeta}>
             <AppText variant="caption" style={styles.username} numberOfLines={1}>
@@ -64,14 +70,14 @@ export function PostCard({ post, onPress, onToggleLike, onPressComment }: Props)
               {timeLabel}
             </AppText>
           </View>
-        </View>
+        </Pressable>
 
         <View style={styles.typeBadge}>
           <AppText variant="caption" style={styles.typeLabel} numberOfLines={1}>
             {typeLabel}
           </AppText>
         </View>
-      </Pressable>
+      </View>
 
       {/* Büyük kombin görseli */}
       {onPress ? (

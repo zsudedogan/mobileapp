@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { AddCommentInput, postService } from '@/services/postService';
-import type { CommentWithAuthor, FeedPost } from '@/types/models';
+import type { CommentWithAuthor, FeedPost, User } from '@/types/models';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // FEED DURUM YÖNETİMİ (Zustand + AsyncStorage)
@@ -25,6 +25,7 @@ type FeedState = {
   loadPostDetail: (postId: string, viewerId?: string) => Promise<void>;
   toggleLike: (postId: string, viewerId: string) => Promise<void>;
   addComment: (input: AddCommentInput) => Promise<void>;
+  syncAuthorProfile: (user: User) => void;
 };
 
 export function applyPostInteractions(
@@ -180,6 +181,35 @@ export const useFeedStore = create<FeedState>()(
           }));
           throw err;
         }
+      },
+
+      syncAuthorProfile: (user) => {
+        set((state) => {
+          const updateAuthorInList = (list: CommentWithAuthor[]) =>
+            list.map((c) => (c.authorId === user.id ? { ...c, author: user } : c));
+
+          const nextAdded: Record<string, CommentWithAuthor[]> = {};
+          for (const [pid, list] of Object.entries(state.addedComments)) {
+            nextAdded[pid] = updateAuthorInList(list);
+          }
+
+          const nextBaseComments: Record<string, CommentWithAuthor[]> = {};
+          for (const [pid, list] of Object.entries(state.baseCommentsByPost)) {
+            nextBaseComments[pid] = updateAuthorInList(list);
+          }
+
+          const nextPostsById: Record<string, FeedPost> = {};
+          for (const [pid, p] of Object.entries(state.postsById)) {
+            nextPostsById[pid] = p.authorId === user.id ? { ...p, author: user } : p;
+          }
+
+          return {
+            addedComments: nextAdded,
+            baseCommentsByPost: nextBaseComments,
+            postsById: nextPostsById,
+            basePosts: state.basePosts.map((p) => (p.authorId === user.id ? { ...p, author: user } : p)),
+          };
+        });
       },
     }),
     {

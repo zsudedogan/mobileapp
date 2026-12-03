@@ -10,6 +10,7 @@ type AuthState = {
   signUp: (input: SignUpInput) => Promise<void>;
   signIn: (input: SignInInput) => Promise<void>;
   signOut: () => void;
+  setUser: (user: User) => void;
   setHydrated: (hydrated: boolean) => void;
 };
 
@@ -28,6 +29,7 @@ export const useAuthStore = create<AuthState>()(
         set({ user });
       },
       signOut: () => set({ user: null }),
+      setUser: (user) => set({ user }),
       setHydrated: (hydrated) => set({ hydrated }),
     }),
     {

@@ -35,6 +35,11 @@ export default function RootLayout() {
         <Stack.Protected guard={isSignedIn}>
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="post/[id]" />
+          <Stack.Screen name="user/[username]" />
+          <Stack.Screen name="follows/[type]" />
+          <Stack.Screen name="profile/edit" />
+          <Stack.Screen name="settings/privacy" />
+          <Stack.Screen name="settings/follow-requests" />
         </Stack.Protected>
         <Stack.Protected guard={!isSignedIn}>
           <Stack.Screen name="(auth)" />

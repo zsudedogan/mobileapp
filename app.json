@@ -9,7 +9,8 @@
     "ios": {
       "supportsTablet": true,
       "infoPlist": {
-        "NSLocationWhenInUseUsageDescription": "Bulunduğun şehrin hava durumunu göstermek ve ileride havaya uygun kombin önerileri sunmak için konumuna erişim istiyoruz."
+        "NSLocationWhenInUseUsageDescription": "Bulunduğun şehrin hava durumunu göstermek ve ileride havaya uygun kombin önerileri sunmak için konumuna erişim istiyoruz.",
+        "NSPhotoLibraryUsageDescription": "Profil fotoğrafını seçebilmen ve ileride kombin fotoğrafları paylaşabilmen için fotoğraf galerine erişim istiyoruz."
       }
     },
     "android": {
@@ -34,6 +35,13 @@
         "expo-location",
         {
           "locationWhenInUsePermission": "Bulunduğun şehrin hava durumunu göstermek ve ileride havaya uygun kombin önerileri sunmak için konumuna erişim istiyoruz."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Profil fotoğrafını seçebilmen ve ileride kombin fotoğrafları paylaşabilmen için fotoğraf galerine erişim istiyoruz.",
+          "microphonePermission": false
         }
       ]
     ],

@@ -9,6 +9,7 @@ import { WeatherCard } from '@/components/weather/WeatherCard';
 import { APP_NAME } from '@/config/app';
 import { useAuthStore } from '@/store/authStore';
 import { applyPostInteractions, useFeedStore } from '@/store/feedStore';
+import { useFollowStore } from '@/store/followStore';
 import { colors, fonts, radius, spacing } from '@/theme';
 import type { FeedPost } from '@/types/models';
 
@@ -25,13 +26,23 @@ export default function HomeScreen() {
   const loadFeed = useFeedStore((s) => s.loadFeed);
   const toggleLike = useFeedStore((s) => s.toggleLike);
 
+  const follows = useFollowStore((s) => s.follows);
+  const loadedForViewerId = useFollowStore((s) => s.loadedForViewerId);
+  const loadFollows = useFollowStore((s) => s.loadFollows);
+
   const [weatherRefreshKey, setWeatherRefreshKey] = useState(0);
+
+  useEffect(() => {
+    if (viewerId && loadedForViewerId !== viewerId) {
+      loadFollows(viewerId);
+    }
+  }, [viewerId, loadedForViewerId, loadFollows]);
 
   useEffect(() => {
     if (viewerId) {
       loadFeed(viewerId);
     }
-  }, [viewerId, loadFeed]);
+  }, [viewerId, follows, loadFeed]);
 
   const posts = useMemo(
     () => basePosts.map((post) => applyPostInteractions(post, viewerId, likedByUser, addedComments)),

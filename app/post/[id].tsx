@@ -230,19 +230,26 @@ export default function PostDetailScreen() {
 
 function CommentRow({ comment }: { comment: CommentWithAuthor }) {
   const isSuggestion = comment.isSuggestion;
+  const openAuthor = () => {
+    router.push({ pathname: '/user/[username]', params: { username: comment.author.username } });
+  };
 
   return (
     <View style={[styles.commentCard, isSuggestion && styles.suggestionCard]}>
-      <Avatar
-        uri={comment.author.avatarUrl}
-        name={comment.author.displayName || comment.author.username}
-        size={32}
-      />
+      <Pressable onPress={openAuthor} hitSlop={6} style={({ pressed }) => pressed && { opacity: 0.72 }}>
+        <Avatar
+          uri={comment.author.avatarUrl}
+          name={comment.author.displayName || comment.author.username}
+          size={32}
+        />
+      </Pressable>
       <View style={styles.commentBody}>
         <View style={styles.commentMetaRow}>
-          <AppText variant="caption" style={styles.commentUsername} numberOfLines={1}>
-            @{comment.author.username}
-          </AppText>
+          <Pressable onPress={openAuthor} hitSlop={6} style={({ pressed }) => pressed && { opacity: 0.72 }}>
+            <AppText variant="caption" style={styles.commentUsername} numberOfLines={1}>
+              @{comment.author.username}
+            </AppText>
+          </Pressable>
           <AppText variant="caption" muted style={styles.commentTime}>
             {formatRelativeTime(comment.createdAt)}
           </AppText>

@@ -18,6 +18,7 @@ export type AddCommentInput = {
 export interface PostService {
   getFeed(viewerId: string): Promise<FeedPost[]>;
   getPost(id: string, viewerId?: string): Promise<FeedPost | null>;
+  getPostsByAuthor(authorId: string, viewerId?: string): Promise<FeedPost[]>;
   toggleLike(postId: string, userId: string, nextLiked: boolean): Promise<{ liked: boolean }>;
   getComments(postId: string): Promise<CommentWithAuthor[]>;
   addComment(input: AddCommentInput): Promise<CommentWithAuthor>;
@@ -85,6 +86,27 @@ export const postService: PostService = {
       likedByMe: false,
       commentCount: commentCounts[post.id] ?? 0,
     };
+  },
+
+  async getPostsByAuthor(authorId, viewerId) {
+    await wait(120);
+    const owner = await userService.getUserById(authorId);
+    if (!owner) return [];
+
+    const follows = viewerId ? await userService.getFollowsForViewer(viewerId) : [];
+    if (!canViewPosts(viewerId ? { id: viewerId } : null, owner, follows)) {
+      return [];
+    }
+
+    const commentCounts = buildCommentCounts();
+    return MOCK_POSTS.filter((p) => p.authorId === authorId)
+      .map((post) => ({
+        ...post,
+        author: owner,
+        likedByMe: false,
+        commentCount: commentCounts[post.id] ?? 0,
+      }))
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   },
 
   async toggleLike(_postId, _userId, nextLiked) {
