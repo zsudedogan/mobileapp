@@ -10,7 +10,8 @@
       "supportsTablet": true,
       "infoPlist": {
         "NSLocationWhenInUseUsageDescription": "Bulunduğun şehrin hava durumunu göstermek ve ileride havaya uygun kombin önerileri sunmak için konumuna erişim istiyoruz.",
-        "NSPhotoLibraryUsageDescription": "Profil fotoğrafını seçebilmen ve ileride kombin fotoğrafları paylaşabilmen için fotoğraf galerine erişim istiyoruz."
+        "NSPhotoLibraryUsageDescription": "Profil fotoğrafını seçebilmen ve ileride kombin fotoğrafları paylaşabilmen için fotoğraf galerine erişim istiyoruz.",
+        "NSCameraUsageDescription": "Kombin fotoğrafı çekip paylaşabilmen için kamerana erişim istiyoruz."
       }
     },
     "android": {
@@ -41,6 +42,7 @@
         "expo-image-picker",
         {
           "photosPermission": "Profil fotoğrafını seçebilmen ve ileride kombin fotoğrafları paylaşabilmen için fotoğraf galerine erişim istiyoruz.",
+          "cameraPermission": "Kombin fotoğrafı çekip paylaşabilmen için kamerana erişim istiyoruz.",
           "microphonePermission": false
         }
       ]

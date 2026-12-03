@@ -6,6 +6,7 @@ import { PostGrid, ProfileHeader } from '@/components/profile';
 import { AppText, Button, Screen } from '@/components/ui';
 import { postService } from '@/services/postService';
 import { useAuthStore } from '@/store/authStore';
+import { useFeedStore } from '@/store/feedStore';
 import {
   getFollowerIds,
   getFollowingIds,
@@ -19,6 +20,7 @@ export default function ProfileScreen() {
   const user = useAuthStore((s) => s.user);
   const signOut = useAuthStore((s) => s.signOut);
 
+  const feedPostsCount = useFeedStore((s) => s.basePosts.length);
   const follows = useFollowStore((s) => s.follows);
   const loadedForViewerId = useFollowStore((s) => s.loadedForViewerId);
   const loadFollows = useFollowStore((s) => s.loadFollows);
@@ -42,7 +44,7 @@ export default function ProfileScreen() {
     return () => {
       active = false;
     };
-  }, [user?.id, user?.username, user?.avatarUrl]);
+  }, [user?.id, user?.username, user?.avatarUrl, feedPostsCount]);
 
   const followerCount = useMemo(
     () => (user ? getFollowerIds(follows, user.id).length : 0),
@@ -120,7 +122,7 @@ export default function ProfileScreen() {
       <PostGrid
         posts={posts}
         emptyTitle="Henüz kombin paylaşmadın"
-        emptyDescription="İlk kombin gönderini Adım 5'te paylaşabileceksin."
+        emptyDescription="Alt menüdeki + butonundan ilk kombinini paylaşabilirsin."
       />
 
       <View style={styles.signOutWrap}>

@@ -1,7 +1,7 @@
 import { Pressable, StyleSheet, View } from 'react-native';
-import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { PostImageCarousel } from '@/components/feed/PostImageCarousel';
 import { AppText, Avatar } from '@/components/ui';
 import { colors, fonts, radius, spacing } from '@/theme';
 import type { FeedPost } from '@/types/models';
@@ -18,25 +18,12 @@ type Props = {
 // Fotoğraf odaklı, minimalist gönderi kartı.
 // Hem Home feed'de hem gönderi detay ekranında (onPress olmadan) yeniden kullanılır.
 export function PostCard({ post, onPress, onToggleLike, onPressComment }: Props) {
-  const imageUri = post.imageUrls[0];
   const timeLabel = formatRelativeTime(post.createdAt);
   const typeLabel = getPostTypeLabel(post.type);
 
   const openAuthorProfile = () => {
     router.push({ pathname: '/user/[username]', params: { username: post.author.username } });
   };
-
-  const imageBlock = imageUri ? (
-    <View style={styles.imageWrapper}>
-      <Image
-        source={{ uri: imageUri }}
-        style={styles.image}
-        contentFit="cover"
-        transition={220}
-        cachePolicy="memory-disk"
-      />
-    </View>
-  ) : null;
 
   const textBlock = (
     <View style={styles.body}>
@@ -79,14 +66,8 @@ export function PostCard({ post, onPress, onToggleLike, onPressComment }: Props)
         </View>
       </View>
 
-      {/* Büyük kombin görseli */}
-      {onPress ? (
-        <Pressable onPress={onPress} style={({ pressed }) => pressed && styles.imagePressed}>
-          {imageBlock}
-        </Pressable>
-      ) : (
-        imageBlock
-      )}
+      {/* Büyük kombin görselleri (tek veya çoklu yatay kaydırma) */}
+      <PostImageCarousel imageUrls={post.imageUrls} onPress={onPress} />
 
       {/* Beğeni ve yorum aksiyonları */}
       <View style={styles.actions}>
@@ -178,18 +159,6 @@ const styles = StyleSheet.create({
     lineHeight: 15,
     fontFamily: fonts.bodyMedium,
     color: colors.brown,
-  },
-  imageWrapper: {
-    width: '100%',
-    aspectRatio: 4 / 5,
-    backgroundColor: colors.beige,
-  },
-  image: {
-    width: '100%',
-    height: '100%',
-  },
-  imagePressed: {
-    opacity: 0.94,
   },
   actions: {
     flexDirection: 'row',

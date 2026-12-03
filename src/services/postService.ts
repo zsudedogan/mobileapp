@@ -1,13 +1,19 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { MOCK_COMMENTS, MOCK_POSTS } from '@/data/mock';
+import { storageService } from '@/services/storageService';
 import { userService } from '@/services/userService';
-import type { CommentWithAuthor, FeedPost, User } from '@/types/models';
+import type { CommentWithAuthor, FeedPost, Post, PostType, User } from '@/types/models';
+import { isQuestionRequiredForType } from '@/utils/postType';
 import { canViewPosts } from '@/utils/visibility';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // DEMO GÖNDERİ SERVİSİ: Ekranlar ve store yalnızca bu servisi çağırır.
-// Mock veri değiştirilmez; kullanıcı etkileşimleri store katmanında üstüne
-// uygulanır. Backend (ör. Supabase) gelince yalnızca bu dosya değişecek.
+// Kullanıcının paylaştığı gönderiler AsyncStorage'da saklanır, mock gönderiler
+// değiştirilmeden birleştirilip tarihe göre sıralanır.
+// Backend (ör. Supabase) gelince yalnızca bu dosya değişecek.
 // ─────────────────────────────────────────────────────────────────────────────
+const USER_POSTS_KEY = 'mock:user_posts:v1';
+
 export type AddCommentInput = {
   postId: string;
   author: User;
@@ -15,16 +21,47 @@ export type AddCommentInput = {
   isSuggestion: boolean;
 };
 
+export type CreatePostInput = {
+  author: User;
+  type: PostType;
+  imageUris: string[];
+  caption: string;
+  question?: string;
+};
+
 export interface PostService {
   getFeed(viewerId: string): Promise<FeedPost[]>;
   getPost(id: string, viewerId?: string): Promise<FeedPost | null>;
   getPostsByAuthor(authorId: string, viewerId?: string): Promise<FeedPost[]>;
+  createPost(input: CreatePostInput): Promise<FeedPost>;
   toggleLike(postId: string, userId: string, nextLiked: boolean): Promise<{ liked: boolean }>;
   getComments(postId: string): Promise<CommentWithAuthor[]>;
   addComment(input: AddCommentInput): Promise<CommentWithAuthor>;
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function loadUserPosts(): Promise<Post[]> {
+  try {
+    const raw = await AsyncStorage.getItem(USER_POSTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as Post[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function saveUserPosts(posts: Post[]): Promise<void> {
+  await AsyncStorage.setItem(USER_POSTS_KEY, JSON.stringify(posts));
+}
+
+async function loadAllPosts(): Promise<Post[]> {
+  const userPosts = await loadUserPosts();
+  return [...userPosts, ...MOCK_POSTS].sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+  );
+}
 
 function buildCommentCounts(): Record<string, number> {
   const counts: Record<string, number> = {};
@@ -36,18 +73,22 @@ function buildCommentCounts(): Record<string, number> {
 
 export const postService: PostService = {
   async getFeed(viewerId) {
-    await wait(220);
-    const follows = await userService.getFollowsForViewer(viewerId);
+    await wait(180);
+    const [allPosts, follows] = await Promise.all([
+      loadAllPosts(),
+      userService.getFollowsForViewer(viewerId),
+    ]);
+
     const acceptedFollowingIds = new Set(
       follows.filter((f) => f.followerId === viewerId && f.status === 'accepted').map((f) => f.followingId),
     );
 
-    const authorIds = MOCK_POSTS.map((p) => p.authorId);
+    const authorIds = allPosts.map((p) => p.authorId);
     const authorsMap = await userService.getUsersByIds(authorIds);
     const commentCounts = buildCommentCounts();
 
     const feed: FeedPost[] = [];
-    for (const post of MOCK_POSTS) {
+    for (const post of allPosts) {
       const owner = authorsMap[post.authorId];
       if (!owner) continue;
 
@@ -63,12 +104,13 @@ export const postService: PostService = {
       });
     }
 
-    return feed.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    return feed;
   },
 
   async getPost(id, viewerId) {
-    await wait(120);
-    const post = MOCK_POSTS.find((p) => p.id === id);
+    await wait(100);
+    const allPosts = await loadAllPosts();
+    const post = allPosts.find((p) => p.id === id);
     if (!post) return null;
 
     const owner = await userService.getUserById(post.authorId);
@@ -89,7 +131,7 @@ export const postService: PostService = {
   },
 
   async getPostsByAuthor(authorId, viewerId) {
-    await wait(120);
+    await wait(100);
     const owner = await userService.getUserById(authorId);
     if (!owner) return [];
 
@@ -98,15 +140,67 @@ export const postService: PostService = {
       return [];
     }
 
+    const allPosts = await loadAllPosts();
     const commentCounts = buildCommentCounts();
-    return MOCK_POSTS.filter((p) => p.authorId === authorId)
+
+    return allPosts
+      .filter((p) => p.authorId === authorId)
       .map((post) => ({
         ...post,
         author: owner,
         likedByMe: false,
         commentCount: commentCounts[post.id] ?? 0,
-      }))
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      }));
+  },
+
+  async createPost({ author, type, imageUris, caption, question }) {
+    if (!imageUris.length) {
+      throw new Error('En az bir fotoğraf eklemelisin.');
+    }
+    if (imageUris.length > 4) {
+      throw new Error('En fazla 4 fotoğraf ekleyebilirsin.');
+    }
+
+    const cleanedCaption = caption.trim();
+    const cleanedQuestion = question?.trim() ?? '';
+
+    if (cleanedCaption.length > 500) {
+      throw new Error('Açıklama en fazla 500 karakter olabilir.');
+    }
+    if (cleanedQuestion.length > 150) {
+      throw new Error('Soru en fazla 150 karakter olabilir.');
+    }
+    if (isQuestionRequiredForType(type) && !cleanedQuestion) {
+      throw new Error('Bu gönderi türünde soru yazman gerekiyor.');
+    }
+
+    // Önce tüm görseller kalıcı klasöre kopyalanır; biri başarısız olursa gönderi oluşturulmaz.
+    const savedImageUrls: string[] = [];
+    for (const uri of imageUris) {
+      const persisted = await storageService.saveImage(uri);
+      savedImageUrls.push(persisted);
+    }
+
+    const newPost: Post = {
+      id: `post_u_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+      authorId: author.id,
+      type,
+      imageUrls: savedImageUrls,
+      caption: cleanedCaption,
+      question: cleanedQuestion || undefined,
+      likeCount: 0,
+      createdAt: new Date().toISOString(),
+    };
+
+    const existing = await loadUserPosts();
+    await saveUserPosts([newPost, ...existing]);
+
+    return {
+      ...newPost,
+      author,
+      likedByMe: false,
+      commentCount: 0,
+    };
   },
 
   async toggleLike(_postId, _userId, nextLiked) {

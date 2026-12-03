@@ -23,6 +23,7 @@ type FeedState = {
 
   loadFeed: (viewerId: string, options?: { refresh?: boolean }) => Promise<void>;
   loadPostDetail: (postId: string, viewerId?: string) => Promise<void>;
+  prependPost: (post: FeedPost) => void;
   toggleLike: (postId: string, viewerId: string) => Promise<void>;
   addComment: (input: AddCommentInput) => Promise<void>;
   syncAuthorProfile: (user: User) => void;
@@ -103,6 +104,13 @@ export const useFeedStore = create<FeedState>()(
         set((state) => ({
           postsById: post ? { ...state.postsById, [postId]: post } : state.postsById,
           baseCommentsByPost: { ...state.baseCommentsByPost, [postId]: comments },
+        }));
+      },
+
+      prependPost: (post) => {
+        set((state) => ({
+          basePosts: [post, ...state.basePosts.filter((p) => p.id !== post.id)],
+          postsById: { ...state.postsById, [post.id]: post },
         }));
       },
 
