@@ -4,12 +4,14 @@ import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { PostCard } from '@/components/feed/PostCard';
-import { AppText, Button, PlannedSection } from '@/components/ui';
+import { StoryBar } from '@/components/story';
+import { AppText, Button } from '@/components/ui';
 import { WeatherCard } from '@/components/weather/WeatherCard';
 import { APP_NAME } from '@/config/app';
 import { useAuthStore } from '@/store/authStore';
 import { applyPostInteractions, useFeedStore } from '@/store/feedStore';
 import { useFollowStore } from '@/store/followStore';
+import { useStoryStore } from '@/store/storyStore';
 import { colors, fonts, radius, spacing } from '@/theme';
 import type { FeedPost } from '@/types/models';
 
@@ -30,6 +32,9 @@ export default function HomeScreen() {
   const loadedForViewerId = useFollowStore((s) => s.loadedForViewerId);
   const loadFollows = useFollowStore((s) => s.loadFollows);
 
+  const storyRings = useStoryStore((s) => s.rings);
+  const loadStoryRings = useStoryStore((s) => s.loadRings);
+
   const [weatherRefreshKey, setWeatherRefreshKey] = useState(0);
 
   useEffect(() => {
@@ -41,8 +46,9 @@ export default function HomeScreen() {
   useEffect(() => {
     if (viewerId) {
       loadFeed(viewerId);
+      loadStoryRings(viewerId);
     }
-  }, [viewerId, follows, loadFeed]);
+  }, [viewerId, follows, loadFeed, loadStoryRings]);
 
   const posts = useMemo(
     () => basePosts.map((post) => applyPostInteractions(post, viewerId, likedByUser, addedComments)),
@@ -53,8 +59,9 @@ export default function HomeScreen() {
     setWeatherRefreshKey((k) => k + 1);
     if (viewerId) {
       loadFeed(viewerId, { refresh: true });
+      loadStoryRings(viewerId);
     }
-  }, [viewerId, loadFeed]);
+  }, [viewerId, loadFeed, loadStoryRings]);
 
   const renderItem = useCallback(
     ({ item }: { item: FeedPost }) => (
@@ -91,12 +98,7 @@ export default function HomeScreen() {
 
         <WeatherCard refreshKey={weatherRefreshKey} />
 
-        <PlannedSection
-          icon="aperture-outline"
-          title="Story alanı"
-          description="Takip ettiklerinin story'leri ve anketleri."
-          step={6}
-        />
+        <StoryBar rings={storyRings} />
 
         <View style={styles.feedHeadingRow}>
           <AppText variant="heading">Akış</AppText>
@@ -104,7 +106,7 @@ export default function HomeScreen() {
         </View>
       </View>
     ),
-    [weatherRefreshKey],
+    [weatherRefreshKey, storyRings],
   );
 
   const emptyComponent = useMemo(() => {

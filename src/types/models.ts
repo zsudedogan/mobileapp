@@ -51,3 +51,28 @@ export type FeedPost = Post & {
 export type CommentWithAuthor = Comment & {
   author: User;
 };
+
+// Story çubuğu ve anket sonuç görünümleri.
+export type StoryRing = {
+  user: User;
+  stories: Story[];
+  hasUnseen: boolean;
+  latestCreatedAt: string | null;
+  isSelf: boolean;
+};
+
+export type PollOptionResult = {
+  id: string;
+  label: string;
+  voteCount: number;
+  percentage: number;
+};
+
+export type PollResult = {
+  pollId: string;
+  question: string;
+  options: PollOptionResult[];
+  totalVotes: number;
+  userVotedOptionId: string | null;
+  isOwner: boolean;
+};

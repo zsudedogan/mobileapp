@@ -15,3 +15,13 @@ export function canViewPosts(
     (f) => f.followerId === viewer.id && f.followingId === owner.id && f.status === 'accepted',
   );
 }
+
+// Gizli hesap story görünürlüğü: gönderilerle aynı tek kaynak kuralını kullanır.
+// Sahibi ve yalnızca onaylı ('accepted') takipçileri görebilir.
+export function canViewStories(
+  viewer: Pick<User, 'id'> | null | undefined,
+  owner: Pick<User, 'id' | 'isPrivate'>,
+  follows: Follow[] = [],
+): boolean {
+  return canViewPosts(viewer, owner, follows);
+}

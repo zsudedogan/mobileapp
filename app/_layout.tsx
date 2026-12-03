@@ -40,6 +40,7 @@ export default function RootLayout() {
           <Stack.Screen name="profile/edit" />
           <Stack.Screen name="settings/privacy" />
           <Stack.Screen name="settings/follow-requests" />
+          <Stack.Screen name="story/[userId]" options={{ animation: 'fade' }} />
         </Stack.Protected>
         <Stack.Protected guard={!isSignedIn}>
           <Stack.Screen name="(auth)" />
