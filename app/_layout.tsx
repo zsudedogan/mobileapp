@@ -4,6 +4,7 @@ import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
 import { useFonts, CormorantGaramond_600SemiBold, CormorantGaramond_500Medium_Italic } from '@expo-google-fonts/cormorant-garamond';
 import { Jost_400Regular, Jost_500Medium } from '@expo-google-fonts/jost';
+import { setupSupabaseAppStateSync } from '@/lib/supabase';
 import { useAuthStore } from '@/store/authStore';
 import { colors } from '@/theme';
 
@@ -18,7 +19,13 @@ export default function RootLayout() {
   });
   const hydrated = useAuthStore((s) => s.hydrated);
   const isSignedIn = useAuthStore((s) => s.user !== null);
+  const initialize = useAuthStore((s) => s.initialize);
   const ready = (fontsLoaded || !!fontError) && hydrated;
+
+  useEffect(() => {
+    setupSupabaseAppStateSync();
+    initialize();
+  }, [initialize]);
 
   useEffect(() => {
     if (ready) SplashScreen.hideAsync();

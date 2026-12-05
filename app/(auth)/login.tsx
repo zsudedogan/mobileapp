@@ -5,26 +5,30 @@ import { AppText, Button, TextField } from '@/components/ui';
 import { AuthError } from '@/services/authService';
 import { useAuthStore } from '@/store/authStore';
 import { colors } from '@/theme';
+import { validateEmail } from '@/utils/validation';
 
-type Errors = { identifier?: string; password?: string; form?: string };
+type Errors = { email?: string; password?: string; form?: string };
 
+// Güvenlik kararı (Adım 10a): Giriş yalnızca e-posta + şifre ile yapılır;
+// kullanıcı adından e-posta çözen herkese açık bir uç nokta açılmaz (PII koruması).
 export default function LoginScreen() {
   const signIn = useAuthStore((s) => s.signIn);
-  const [identifier, setIdentifier] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState<Errors>({});
   const [loading, setLoading] = useState(false);
 
   async function onSubmit() {
     const next: Errors = {};
-    if (!identifier.trim()) next.identifier = 'E-posta veya kullanıcı adını yaz.';
+    const emailError = validateEmail(email);
+    if (emailError) next.email = emailError;
     if (!password) next.password = 'Şifreni yaz.';
     setErrors(next);
     if (Object.keys(next).length) return;
 
     setLoading(true);
     try {
-      await signIn({ identifier, password }); // başarılı olunca yönlendirme otomatik olur
+      await signIn({ email, password }); // başarılı olunca yönlendirme otomatik olur
     } catch (e) {
       setErrors(e instanceof AuthError ? { [e.field]: e.message } : { form: 'Bir sorun oluştu. Tekrar dene.' });
       setLoading(false);
@@ -40,7 +44,7 @@ export default function LoginScreen() {
   return (
     <AuthLayout
       title="Tekrar hoş geldin"
-      subtitle="Kombinlerini paylaşmak için giriş yap."
+      subtitle="Kombinlerini paylaşmak için e-postanla giriş yap."
       footer={
         <>
           <AppText muted>Hesabın yok mu?</AppText>
@@ -49,13 +53,14 @@ export default function LoginScreen() {
       }
     >
       <TextField
-        label="E-posta veya kullanıcı adı"
-        value={identifier}
+        label="E-posta"
+        value={email}
         onChangeText={(value) => {
-          setIdentifier(value);
-          clearFieldError('identifier');
+          setEmail(value);
+          clearFieldError('email');
         }}
-        error={errors.identifier}
+        error={errors.email}
+        keyboardType="email-address"
         autoCapitalize="none"
         autoCorrect={false}
         returnKeyType="next"

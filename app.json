@@ -45,7 +45,8 @@
           "cameraPermission": "Kombin fotoğrafı çekip paylaşabilmen için kamerana erişim istiyoruz.",
           "microphonePermission": false
         }
-      ]
+      ],
+      "expo-secure-store"
     ],
     "scheme": "fashionapp"
   }

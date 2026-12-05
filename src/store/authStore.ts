@@ -1,44 +1,74 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
-import { createJSONStorage, persist } from 'zustand/middleware';
 import { authService, SignInInput, SignUpInput } from '@/services/authService';
 import type { User } from '@/types/models';
+import { cleanupLegacyDemoDataOnce } from '@/utils/demoCleanup';
+
+// ─────────────────────────────────────────────────────────────────────────────
+// OTURUM DURUM YÖNETİMİ (Zustand + Supabase SecureStore oturumu)
+// Oturum belirteçleri artık Supabase istemcisi üzerinden şifreli SecureStore'da
+// saklanır. Mevcut bileşenlerin kullandığı store arayüzü birebir korunmuştur.
+// ─────────────────────────────────────────────────────────────────────────────
 
 type AuthState = {
   user: User | null;
-  hydrated: boolean; // kayıtlı oturum telefondan okundu mu?
+  hydrated: boolean; // kayıtlı Supabase oturumu kontrol edildi mi?
+  initialize: () => Promise<void>;
   signUp: (input: SignUpInput) => Promise<void>;
   signIn: (input: SignInInput) => Promise<void>;
-  signOut: () => void;
+  signOut: () => Promise<void>;
   setUser: (user: User) => void;
   setHydrated: (hydrated: boolean) => void;
 };
 
-// Oturum bilgisi (yalnızca `user`) telefonda saklanır; uygulama yeniden açılınca giriş korunur.
-export const useAuthStore = create<AuthState>()(
-  persist(
-    (set) => ({
-      user: null,
-      hydrated: false,
-      signUp: async (input) => {
-        const user = await authService.signUp(input);
-        set({ user });
-      },
-      signIn: async (input) => {
-        const user = await authService.signIn(input);
-        set({ user });
-      },
-      signOut: () => set({ user: null }),
-      setUser: (user) => set({ user }),
-      setHydrated: (hydrated) => set({ hydrated }),
-    }),
-    {
-      name: 'auth-session',
-      storage: createJSONStorage(() => AsyncStorage),
-      partialize: (state) => ({ user: state.user }),
-      onRehydrateStorage: () => (state) => {
-        state?.setHydrated(true);
-      },
-    },
-  ),
-);
+let unsubscribeAuth: (() => void) | null = null;
+let initPromise: Promise<void> | null = null;
+
+export const useAuthStore = create<AuthState>()((set) => ({
+  user: null,
+  hydrated: false,
+
+  initialize: async () => {
+    if (initPromise) return initPromise;
+
+    initPromise = (async () => {
+      try {
+        // Eski Adım 2–9 demo hesap ve yerel oturum anahtarlarını bir kez temizle.
+        await cleanupLegacyDemoDataOnce();
+
+        const currentUser = await authService.getCurrentUser();
+        set({ user: currentUser, hydrated: true });
+
+        if (!unsubscribeAuth) {
+          unsubscribeAuth = authService.onAuthStateChange((nextUser) => {
+            set({ user: nextUser });
+          });
+        }
+      } catch {
+        set({ user: null, hydrated: true });
+      }
+    })();
+
+    return initPromise;
+  },
+
+  signUp: async (input) => {
+    const user = await authService.signUp(input);
+    set({ user });
+  },
+
+  signIn: async (input) => {
+    const user = await authService.signIn(input);
+    set({ user });
+  },
+
+  signOut: async () => {
+    try {
+      await authService.signOut();
+    } finally {
+      set({ user: null });
+    }
+  },
+
+  setUser: (user) => set({ user }),
+  setHydrated: (hydrated) => set({ hydrated }),
+}));
