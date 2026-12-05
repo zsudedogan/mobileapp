@@ -8,6 +8,7 @@ export type User = {
   avatarUrl?: string;
   bio?: string;
   isPrivate: boolean; // gizli hesap: gönderiler yalnızca onaylı takipçilere açık
+  joinedAt?: string; // önerilen kullanıcılarda yeni katılanları öne almak için
 };
 
 export type Follow = { followerId: string; followingId: string; status: 'pending' | 'accepted' };
@@ -75,4 +76,16 @@ export type PollResult = {
   totalVotes: number;
   userVotedOptionId: string | null;
   isOwner: boolean;
+};
+
+// Explore kombin keşfi ve cursor tabanlı sayfalama görünümleri.
+export type ExplorePostItem = {
+  post: FeedPost;
+  aspectRatio: number;
+};
+
+export type ExplorePostsPage = {
+  items: ExplorePostItem[];
+  nextCursor: string | null;
+  total: number;
 };

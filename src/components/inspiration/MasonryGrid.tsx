@@ -2,13 +2,14 @@ import { useMemo } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Image } from 'expo-image';
 import { AppText } from '@/components/ui';
-import { colors, radius, spacing } from '@/theme';
+import { colors, fonts, radius, spacing } from '@/theme';
 
 export type MasonryItem = {
   id: string;
   imageUrl: string;
   aspectRatio: number;
   title?: string;
+  badge?: string;
 };
 
 type Props<T extends MasonryItem> = {
@@ -18,7 +19,7 @@ type Props<T extends MasonryItem> = {
 };
 
 // Genel amaçlı, 2 sütunlu dengeli masonry ızgara bileşeni (ek kütüphane gerektirmez).
-// İleride Explore ekranında da yeniden kullanılacak şekilde tasarlandı.
+// Hem gönderi detayındaki İlham alanında hem Explore kombin keşfinde kullanılır.
 export function MasonryGrid<T extends MasonryItem>({
   items,
   onPressItem,
@@ -57,7 +58,7 @@ export function MasonryGrid<T extends MasonryItem>({
             onPress={() => onPressItem?.(item)}
             disabled={!onPressItem}
             accessibilityRole="button"
-            accessibilityLabel={item.title ?? 'İlham görselini büyüt'}
+            accessibilityLabel={item.title ?? item.badge ?? 'Görseli aç'}
             style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
           >
             <View style={[styles.imageWrap, { aspectRatio: safeRatio }]}>
@@ -68,6 +69,13 @@ export function MasonryGrid<T extends MasonryItem>({
                 transition={200}
                 cachePolicy="memory-disk"
               />
+              {item.badge ? (
+                <View pointerEvents="none" style={styles.badgePill}>
+                  <AppText variant="caption" style={styles.badgeText} numberOfLines={1}>
+                    {item.badge}
+                  </AppText>
+                </View>
+              ) : null}
             </View>
             {item.title ? (
               <AppText variant="caption" muted numberOfLines={2} style={styles.caption}>
@@ -113,6 +121,22 @@ const styles = StyleSheet.create({
   image: {
     width: '100%',
     height: '100%',
+  },
+  badgePill: {
+    position: 'absolute',
+    left: 8,
+    bottom: 8,
+    maxWidth: '88%',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radius.pill,
+    backgroundColor: 'rgba(246, 241, 232, 0.92)',
+  },
+  badgeText: {
+    fontSize: 10,
+    lineHeight: 14,
+    fontFamily: fonts.bodyMedium,
+    color: colors.black,
   },
   caption: {
     paddingHorizontal: spacing.sm + 2,

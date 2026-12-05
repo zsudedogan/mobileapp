@@ -2,7 +2,15 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { MOCK_COMMENTS, MOCK_POSTS } from '@/data/mock';
 import { storageService } from '@/services/storageService';
 import { userService } from '@/services/userService';
-import type { CommentWithAuthor, FeedPost, Post, PostType, User } from '@/types/models';
+import type {
+  CommentWithAuthor,
+  ExplorePostItem,
+  ExplorePostsPage,
+  FeedPost,
+  Post,
+  PostType,
+  User,
+} from '@/types/models';
 import { isQuestionRequiredForType } from '@/utils/postType';
 import { canViewPosts } from '@/utils/visibility';
 
@@ -29,8 +37,15 @@ export type CreatePostInput = {
   question?: string;
 };
 
+export type ExplorePostsOptions = {
+  type?: PostType;
+  cursor?: string | null;
+  limit?: number;
+};
+
 export interface PostService {
   getFeed(viewerId: string): Promise<FeedPost[]>;
+  getExplorePosts(viewerId: string, options?: ExplorePostsOptions): Promise<ExplorePostsPage>;
   getPost(id: string, viewerId?: string): Promise<FeedPost | null>;
   getPostsByAuthor(authorId: string, viewerId?: string): Promise<FeedPost[]>;
   createPost(input: CreatePostInput): Promise<FeedPost>;
@@ -105,6 +120,71 @@ export const postService: PostService = {
     }
 
     return feed;
+  },
+
+  async getExplorePosts(viewerId, options) {
+    await wait(200);
+    const limit = Math.max(1, options?.limit ?? 6);
+    const startOffset = options?.cursor ? Math.max(0, Number.parseInt(options.cursor, 10) || 0) : 0;
+
+    const [allPosts, follows] = await Promise.all([
+      loadAllPosts(),
+      userService.getFollowsForViewer(viewerId),
+    ]);
+
+    const authorIds = allPosts.map((p) => p.authorId);
+    const authorsMap = await userService.getUsersByIds(authorIds);
+    const commentCounts = buildCommentCounts();
+
+    const stableHash = (input: string) => {
+      let hash = 2166136261;
+      for (let i = 0; i < input.length; i += 1) {
+        hash ^= input.charCodeAt(i);
+        hash = Math.imul(hash, 16777619);
+      }
+      return hash >>> 0;
+    };
+
+    const EXPLORE_ASPECT_RATIOS = [0.72, 0.94, 0.68, 1.0, 0.78, 0.86];
+
+    const eligible: FeedPost[] = [];
+    for (const post of allPosts) {
+      if (post.authorId === viewerId) continue; // kendi gönderilerin Explore'da gösterilmez
+      if (options?.type && post.type !== options.type) continue;
+      if (!post.imageUrls.length) continue;
+
+      const owner = authorsMap[post.authorId];
+      if (!owner) continue;
+      if (!canViewPosts({ id: viewerId }, owner, follows)) continue;
+
+      eligible.push({
+        ...post,
+        author: owner,
+        likedByMe: false,
+        commentCount: commentCounts[post.id] ?? 0,
+      });
+    }
+
+    // Tarih kovası + deterministik karma: tarihe göre karıştırılmış ama her açılışta kararlı sıra.
+    const ordered = eligible.sort((a, b) => {
+      const bucketA = Math.floor(new Date(a.createdAt).getTime() / (3 * 24 * 60 * 60 * 1000));
+      const bucketB = Math.floor(new Date(b.createdAt).getTime() / (3 * 24 * 60 * 60 * 1000));
+      if (bucketA !== bucketB) return bucketB - bucketA;
+      return stableHash(a.id) - stableHash(b.id);
+    });
+
+    const slice = ordered.slice(startOffset, startOffset + limit);
+    const items: ExplorePostItem[] = slice.map((post) => ({
+      post,
+      aspectRatio: EXPLORE_ASPECT_RATIOS[stableHash(post.id) % EXPLORE_ASPECT_RATIOS.length],
+    }));
+
+    const nextOffset = startOffset + slice.length;
+    return {
+      items,
+      nextCursor: nextOffset < ordered.length ? String(nextOffset) : null,
+      total: ordered.length,
+    };
   },
 
   async getPost(id, viewerId) {
