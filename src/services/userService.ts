@@ -1,22 +1,43 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { MOCK_USERS } from '@/data/mock';
+import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { followService } from '@/services/followService';
+import { getAvatarPublicUrl } from '@/services/storageService';
 import type { Follow, User } from '@/types/models';
 import { validateUsername } from '@/utils/validation';
 
 // ─────────────────────────────────────────────────────────────────────────────
-// DEMO KULLANICI SERVİSİ: Mock kullanıcıları ve bu cihazda oluşturulan yerel
-// demo hesapları yönetir. Backend gelince yalnızca bu dosya değişir.
+// GERÇEK KULLANICI SERVİSİ (Supabase `public.profiles` + RPC'ler)
+// Profil okuma/güncelleme, sunucu taraflı Türkçe duyarsız arama,
+// önerilen kullanıcılar ve N+1'siz profil sayaçları (get_profile_stats).
 // ─────────────────────────────────────────────────────────────────────────────
-const ACCOUNTS_KEY = 'mock:accounts';
 
-type StoredAccount = { user: User; email: string; password: string };
+type ProfileRow = {
+  id: string;
+  username: string;
+  display_name: string;
+  bio: string | null;
+  avatar_path: string | null;
+  is_private: boolean;
+  joined_at: string;
+};
+
+type ProfileStatsRow = {
+  post_count: number;
+  follower_count: number;
+  following_count: number;
+};
+
+export type ProfileStats = {
+  postCount: number;
+  followerCount: number;
+  followingCount: number;
+};
 
 export type ProfileErrorField = 'displayName' | 'username' | 'bio' | 'form';
 
 export class ProfileError extends Error {
   constructor(public field: ProfileErrorField, message: string) {
     super(message);
+    this.name = 'ProfileError';
   }
 }
 
@@ -24,23 +45,22 @@ export type UpdateProfileInput = {
   displayName?: string;
   username?: string;
   bio?: string;
-  avatarUrl?: string;
+  avatarPath?: string | null;
   isPrivate?: boolean;
 };
 
-async function loadLocalAccounts(): Promise<StoredAccount[]> {
-  try {
-    const raw = await AsyncStorage.getItem(ACCOUNTS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as StoredAccount[]) : [];
-  } catch {
-    return [];
-  }
-}
+const PROFILE_COLUMNS = 'id, username, display_name, bio, avatar_path, is_private, joined_at';
 
-async function saveLocalAccounts(accounts: StoredAccount[]): Promise<void> {
-  await AsyncStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
+function mapProfileRow(row: ProfileRow): User {
+  return {
+    id: row.id,
+    username: row.username,
+    displayName: row.display_name,
+    bio: row.bio ?? undefined,
+    avatarUrl: getAvatarPublicUrl(row.avatar_path),
+    isPrivate: row.is_private,
+    joinedAt: row.joined_at,
+  };
 }
 
 export interface UserService {
@@ -48,55 +68,56 @@ export interface UserService {
   getUserByUsername(username: string): Promise<User | null>;
   getUsersByIds(ids: string[]): Promise<Record<string, User>>;
   getFollowsForViewer(viewerId: string): Promise<Follow[]>;
+  getProfileStats(userId: string): Promise<ProfileStats>;
   searchUsers(query: string, viewerId?: string): Promise<User[]>;
   getSuggestedUsers(viewerId: string): Promise<User[]>;
   updateProfile(userId: string, patch: UpdateProfileInput): Promise<User>;
 }
 
-// Türkçe karakter ve büyük/küçük harf duyarsız arama için katlama yardımcısı.
-function foldTurkish(text: string): string {
-  return text
-    .replace(/İ/g, 'i')
-    .replace(/I/g, 'i')
-    .toLowerCase()
-    .replace(/ı/g, 'i')
-    .replace(/ğ/g, 'g')
-    .replace(/ü/g, 'u')
-    .replace(/ş/g, 's')
-    .replace(/ö/g, 'o')
-    .replace(/ç/g, 'c')
-    .trim();
-}
-
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
 export const userService: UserService = {
   async getUserById(id) {
-    const fromMock = MOCK_USERS.find((u) => u.id === id);
-    if (fromMock) return fromMock;
+    if (!isSupabaseConfigured || !id) return null;
 
-    const accounts = await loadLocalAccounts();
-    return accounts.find((a) => a.user?.id === id)?.user ?? null;
+    const { data, error } = await supabase
+      .from('profiles')
+      .select(PROFILE_COLUMNS)
+      .eq('id', id)
+      .maybeSingle<ProfileRow>();
+
+    if (error || !data) return null;
+    return mapProfileRow(data);
   },
 
   async getUserByUsername(username) {
-    const normalized = username.trim().toLowerCase();
-    const fromMock = MOCK_USERS.find((u) => u.username.toLowerCase() === normalized);
-    if (fromMock) return fromMock;
+    if (!isSupabaseConfigured || !username.trim()) return null;
 
-    const accounts = await loadLocalAccounts();
-    return accounts.find((a) => a.user?.username.toLowerCase() === normalized)?.user ?? null;
+    const clean = username.trim().toLowerCase();
+    const { data, error } = await supabase
+      .from('profiles')
+      .select(PROFILE_COLUMNS)
+      .eq('username', clean)
+      .maybeSingle<ProfileRow>();
+
+    if (error || !data) return null;
+    return mapProfileRow(data);
   },
 
   async getUsersByIds(ids) {
-    const uniqueIds = Array.from(new Set(ids));
-    const localUsers = (await loadLocalAccounts()).map((a) => a.user).filter(Boolean);
-    const all = [...MOCK_USERS, ...localUsers];
-    const map: Record<string, User> = {};
+    if (!isSupabaseConfigured) return {};
+    const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+    if (uniqueIds.length === 0) return {};
 
-    for (const id of uniqueIds) {
-      const found = all.find((u) => u.id === id);
-      if (found) map[id] = found;
+    const { data, error } = await supabase
+      .from('profiles')
+      .select(PROFILE_COLUMNS)
+      .in('id', uniqueIds)
+      .returns<ProfileRow[]>();
+
+    if (error || !data) return {};
+
+    const map: Record<string, User> = {};
+    for (const row of data) {
+      map[row.id] = mapProfileRow(row);
     }
     return map;
   },
@@ -105,82 +126,59 @@ export const userService: UserService = {
     return followService.getAllFollows(viewerId);
   },
 
-  async searchUsers(query, viewerId) {
-    const needle = foldTurkish(query);
-    if (!needle) return [];
-
-    await wait(140);
-    const localUsers = (await loadLocalAccounts()).map((a) => a.user).filter(Boolean);
-    const seenIds = new Set<string>();
-    const allUsers: User[] = [];
-
-    for (const u of [...localUsers, ...MOCK_USERS]) {
-      if (!seenIds.has(u.id)) {
-        seenIds.add(u.id);
-        allUsers.push(u);
-      }
+  async getProfileStats(userId) {
+    if (!isSupabaseConfigured || !userId) {
+      return { postCount: 0, followerCount: 0, followingCount: 0 };
     }
 
-    const matches = allUsers.filter((u) => {
-      const usernameFolded = foldTurkish(u.username);
-      const displayFolded = foldTurkish(u.displayName);
-      return usernameFolded.includes(needle) || displayFolded.includes(needle);
-    });
+    const { data, error } = await supabase.rpc('get_profile_stats', { target_user_id: userId });
 
-    // Önce kullanıcı adı/görünen adı arananla başlayanlar; kendi hesabın eşleşirse görünür kalır.
-    return matches.sort((a, b) => {
-      if (viewerId && a.id === viewerId) return -1;
-      if (viewerId && b.id === viewerId) return 1;
-      const aStarts =
-        foldTurkish(a.username).startsWith(needle) || foldTurkish(a.displayName).startsWith(needle);
-      const bStarts =
-        foldTurkish(b.username).startsWith(needle) || foldTurkish(b.displayName).startsWith(needle);
-      if (aStarts !== bStarts) return aStarts ? -1 : 1;
-      return a.username.localeCompare(b.username, 'tr');
-    });
+    const row = Array.isArray(data)
+      ? (data[0] as ProfileStatsRow | undefined)
+      : (data as ProfileStatsRow | null);
+    if (error || !row) {
+      return { postCount: 0, followerCount: 0, followingCount: 0 };
+    }
+
+    return {
+      postCount: Number(row.post_count ?? 0),
+      followerCount: Number(row.follower_count ?? 0),
+      followingCount: Number(row.following_count ?? 0),
+    };
   },
 
-  async getSuggestedUsers(viewerId) {
-    await wait(140);
-    const [follows, localAccounts] = await Promise.all([
-      followService.getAllFollows(viewerId),
-      loadLocalAccounts(),
-    ]);
+  async searchUsers(query) {
+    const trimmed = query.trim();
+    if (!isSupabaseConfigured || !trimmed) return [];
 
-    const acceptedFollowingIds = new Set(
-      follows
-        .filter((f) => f.followerId === viewerId && f.status === 'accepted')
-        .map((f) => f.followingId),
-    );
-
-    const seenIds = new Set<string>();
-    const candidates: User[] = [];
-    for (const u of [...MOCK_USERS, ...localAccounts.map((a) => a.user).filter(Boolean)]) {
-      if (u.id === viewerId) continue;
-      if (acceptedFollowingIds.has(u.id)) continue;
-      if (seenIds.has(u.id)) continue;
-      seenIds.add(u.id);
-      candidates.push(u);
-    }
-
-    // Yeni katılanlar (joinedAt en yeni) önce gelir.
-    return candidates.sort((a, b) => {
-      const timeA = a.joinedAt ? new Date(a.joinedAt).getTime() : 0;
-      const timeB = b.joinedAt ? new Date(b.joinedAt).getTime() : 0;
-      if (timeA !== timeB) return timeB - timeA;
-      return a.username.localeCompare(b.username, 'tr');
+    // Sunucudaki search_profiles RPC'si % ve _ joker karakterlerini kaçırır
+    // ve fold_turkish() ile Türkçe + büyük/küçük harf duyarsız eşleştirir.
+    const { data, error } = await supabase.rpc('search_profiles', {
+      search_term: trimmed,
+      result_limit: 30,
     });
+
+    if (error || !Array.isArray(data)) return [];
+    return (data as ProfileRow[]).map(mapProfileRow);
+  },
+
+  async getSuggestedUsers(_viewerId) {
+    if (!isSupabaseConfigured) return [];
+
+    const { data, error } = await supabase.rpc('get_suggested_profiles', {
+      result_limit: 15,
+    });
+
+    if (error || !Array.isArray(data)) return [];
+    return (data as ProfileRow[]).map(mapProfileRow);
   },
 
   async updateProfile(userId, patch) {
-    const accounts = await loadLocalAccounts();
-    const index = accounts.findIndex((a) => a.user?.id === userId);
-    if (index < 0) {
-      throw new ProfileError('form', 'Kullanıcı kaydı bulunamadı.');
+    if (!isSupabaseConfigured) {
+      throw new ProfileError('form', 'Supabase ayarları eksik.');
     }
 
-    const current = accounts[index].user;
-    let nextUsername = current.username;
+    const updates: Record<string, unknown> = {};
 
     if (patch.username !== undefined) {
       const candidate = patch.username.trim().toLowerCase();
@@ -188,20 +186,9 @@ export const userService: UserService = {
       if (validationError) {
         throw new ProfileError('username', validationError);
       }
-
-      if (candidate !== current.username.toLowerCase()) {
-        const takenByMock = MOCK_USERS.some((u) => u.username.toLowerCase() === candidate);
-        const takenByLocal = accounts.some(
-          (a) => a.user.id !== userId && a.user.username.toLowerCase() === candidate,
-        );
-        if (takenByMock || takenByLocal) {
-          throw new ProfileError('username', 'Bu kullanıcı adı alınmış.');
-        }
-      }
-      nextUsername = candidate;
+      updates.username = candidate;
     }
 
-    let nextDisplayName = current.displayName;
     if (patch.displayName !== undefined) {
       const cleaned = patch.displayName.trim();
       if (!cleaned) {
@@ -210,31 +197,48 @@ export const userService: UserService = {
       if (cleaned.length > 40) {
         throw new ProfileError('displayName', 'Görünen ad en fazla 40 karakter olabilir.');
       }
-      nextDisplayName = cleaned;
+      updates.display_name = cleaned;
     }
 
-    let nextBio = current.bio;
     if (patch.bio !== undefined) {
       const cleanedBio = patch.bio.trim();
       if (cleanedBio.length > 150) {
         throw new ProfileError('bio', 'Biyografi en fazla 150 karakter olabilir.');
       }
-      nextBio = cleanedBio || undefined;
+      updates.bio = cleanedBio || null;
     }
 
-    const updatedUser: User = {
-      ...current,
-      displayName: nextDisplayName,
-      username: nextUsername,
-      bio: nextBio,
-      avatarUrl: patch.avatarUrl !== undefined ? patch.avatarUrl : current.avatarUrl,
-      isPrivate: patch.isPrivate !== undefined ? patch.isPrivate : current.isPrivate,
-    };
+    if (patch.avatarPath !== undefined) {
+      updates.avatar_path = patch.avatarPath;
+    }
 
-    const nextAccounts = [...accounts];
-    nextAccounts[index] = { ...nextAccounts[index], user: updatedUser };
-    await saveLocalAccounts(nextAccounts);
+    if (patch.isPrivate !== undefined) {
+      updates.is_private = patch.isPrivate;
+    }
 
-    return updatedUser;
+    if (Object.keys(updates).length === 0) {
+      const current = await this.getUserById(userId);
+      if (!current) throw new ProfileError('form', 'Profil bulunamadı.');
+      return current;
+    }
+
+    const { data, error } = await supabase
+      .from('profiles')
+      .update(updates)
+      .eq('id', userId)
+      .select(PROFILE_COLUMNS)
+      .single<ProfileRow>();
+
+    if (error) {
+      if (error.code === '23505' || error.message.toLowerCase().includes('profiles_username_lower_uidx')) {
+        throw new ProfileError('username', 'Bu kullanıcı adı alınmış.');
+      }
+      if (error.message.toLowerCase().includes('network') || error.message.toLowerCase().includes('fetch')) {
+        throw new ProfileError('form', 'İnternet bağlantısı kurulamadı. Tekrar dene.');
+      }
+      throw new ProfileError('form', 'Profil güncellenemedi. Lütfen tekrar dene.');
+    }
+
+    return mapProfileRow(data);
   },
 };

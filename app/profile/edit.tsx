@@ -101,16 +101,17 @@ export default function EditProfileScreen() {
 
     setSaving(true);
     try {
-      let persistedAvatarUrl = avatarUri;
+      let avatarPath: string | undefined;
       if (avatarUri && avatarUri !== user.avatarUrl) {
-        persistedAvatarUrl = await storageService.saveImage(avatarUri);
+        const uploaded = await storageService.uploadAvatar(user.id, avatarUri);
+        avatarPath = uploaded.path;
       }
 
       const updated = await userService.updateProfile(user.id, {
         displayName: trimmedName,
         username,
         bio: trimmedBio,
-        avatarUrl: persistedAvatarUrl,
+        ...(avatarPath !== undefined ? { avatarPath } : {}),
       });
 
       setUser(updated);
@@ -120,7 +121,12 @@ export default function EditProfileScreen() {
       if (e instanceof ProfileError) {
         setErrors({ [e.field]: e.message });
       } else {
-        setErrors({ form: 'Profil kaydedilirken bir sorun oluştu. Tekrar dene.' });
+        setErrors({
+          form:
+            e instanceof Error && e.message
+              ? e.message
+              : 'Profil kaydedilirken bir sorun oluştu. Tekrar dene.',
+        });
       }
       setSaving(false);
     }

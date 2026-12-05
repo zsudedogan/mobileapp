@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { authService, SignInInput, SignUpInput } from '@/services/authService';
+import { useFollowStore } from '@/store/followStore';
 import type { User } from '@/types/models';
 import { cleanupLegacyDemoDataOnce } from '@/utils/demoCleanup';
 
@@ -41,6 +42,9 @@ export const useAuthStore = create<AuthState>()((set) => ({
         if (!unsubscribeAuth) {
           unsubscribeAuth = authService.onAuthStateChange((nextUser) => {
             set({ user: nextUser });
+            if (!nextUser) {
+              useFollowStore.getState().reset();
+            }
           });
         }
       } catch {
@@ -53,11 +57,13 @@ export const useAuthStore = create<AuthState>()((set) => ({
 
   signUp: async (input) => {
     const user = await authService.signUp(input);
+    useFollowStore.getState().reset();
     set({ user });
   },
 
   signIn: async (input) => {
     const user = await authService.signIn(input);
+    useFollowStore.getState().reset();
     set({ user });
   },
 
@@ -65,6 +71,7 @@ export const useAuthStore = create<AuthState>()((set) => ({
     try {
       await authService.signOut();
     } finally {
+      useFollowStore.getState().reset();
       set({ user: null });
     }
   },

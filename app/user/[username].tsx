@@ -6,9 +6,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { FollowButton, PostGrid, PrivateAccountNotice, ProfileHeader } from '@/components/profile';
 import { AppText } from '@/components/ui';
 import { postService } from '@/services/postService';
-import { userService } from '@/services/userService';
+import { ProfileStats, userService } from '@/services/userService';
 import { useAuthStore } from '@/store/authStore';
-import { getFollowerIds, getFollowingIds, useFollowStore } from '@/store/followStore';
+import { useFollowStore } from '@/store/followStore';
 import { colors, fonts, radius, spacing } from '@/theme';
 import type { FeedPost, User } from '@/types/models';
 import { canViewPosts } from '@/utils/visibility';
@@ -26,6 +26,7 @@ export default function UserProfileScreen() {
 
   const [targetUser, setTargetUser] = useState<User | null>(null);
   const [posts, setPosts] = useState<FeedPost[]>([]);
+  const [stats, setStats] = useState<ProfileStats>({ postCount: 0, followerCount: 0, followingCount: 0 });
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -80,14 +81,21 @@ export default function UserProfileScreen() {
     };
   }, [resolvedUser, viewerId, canSeePosts, follows]);
 
-  const followerCount = useMemo(
-    () => (resolvedUser ? getFollowerIds(follows, resolvedUser.id).length : 0),
-    [follows, resolvedUser],
-  );
-  const followingCount = useMemo(
-    () => (resolvedUser ? getFollowingIds(follows, resolvedUser.id).length : 0),
-    [follows, resolvedUser],
-  );
+  useEffect(() => {
+    let active = true;
+    if (!resolvedUser) return;
+
+    userService.getProfileStats(resolvedUser.id).then((res) => {
+      if (active) setStats(res);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [resolvedUser, follows]);
+
+  const followerCount = stats.followerCount;
+  const followingCount = stats.followingCount;
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.safe}>

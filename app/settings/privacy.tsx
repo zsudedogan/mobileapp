@@ -19,8 +19,6 @@ export default function PrivacySettingsScreen() {
   const follows = useFollowStore((s) => s.follows);
   const loadedForViewerId = useFollowStore((s) => s.loadedForViewerId);
   const loadFollows = useFollowStore((s) => s.loadFollows);
-  const approveAllPending = useFollowStore((s) => s.approveAllPending);
-  const seedDemoRequests = useFollowStore((s) => s.seedDemoRequests);
 
   const [updating, setUpdating] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -43,30 +41,30 @@ export default function PrivacySettingsScreen() {
     setUpdating(true);
     setStatusMessage(null);
 
+    const pendingBefore = pendingCount;
+
     try {
       const updated = await userService.updateProfile(user.id, { isPrivate: nextPrivate });
       setUser(updated);
       syncAuthorProfile(updated);
 
+      // Gizliden herkese açığa geçince sunucudaki tetikleyici bekleyen istekleri
+      // otomatik olarak 'accepted' yapar; güncel listeyi sunucudan yeniliyoruz.
+      await loadFollows(user.id);
+
       if (nextPrivate) {
-        // DEMO: Hesap gizliye alındığında takip isteği akışının test edilebilmesi
-        // için 2 mock demo kullanıcıdan bekleyen takip isteği oluşturulur.
-        const added = await seedDemoRequests(user.id);
         setStatusMessage(
-          added > 0
-            ? `Hesabın gizliye alındı. Demo olarak ${added} takip isteği oluşturuldu; aşağıdan yönetebilirsin.`
-            : 'Hesabın artık gizli. Paylaşımlarını yalnızca onaylı takipçilerin görebilir.',
+          'Hesabın artık gizli. Paylaşımlarını yalnızca onaylı takipçilerin görebilir; yeni takip isteklerini aşağıdan yönetebilirsin.',
         );
       } else {
-        const approved = await approveAllPending(user.id);
         setStatusMessage(
-          approved > 0
-            ? `Hesabın herkese açıldı ve bekleyen ${approved} takip isteği otomatik olarak onaylandı.`
+          pendingBefore > 0
+            ? `Hesabın herkese açıldı ve bekleyen ${pendingBefore} takip isteği sunucuda otomatik olarak onaylandı.`
             : 'Hesabın artık herkese açık.',
         );
       }
     } catch {
-      setStatusMessage('Gizlilik ayarı güncellenemedi. Tekrar dene.');
+      setStatusMessage('Gizlilik ayarı güncellenemedi. İnternet bağlantını kontrol edip tekrar dene.');
     } finally {
       setUpdating(false);
     }

@@ -3,8 +3,9 @@ import { followService } from '@/services/followService';
 import type { Follow, User } from '@/types/models';
 
 // ─────────────────────────────────────────────────────────────────────────────
-// TAKİP DURUM YÖNETİMİ (Zustand + followService/AsyncStorage)
-// Sayaçlar ayrı saklanmaz; daima `follows` dizisinden hesaplanır.
+// TAKİP DURUM YÖNETİMİ (Zustand + Supabase followService)
+// Oturum açmış kullanıcının gönderdiği ve aldığı takip ilişkilerini senkronize
+// tutar; bir ekrandaki değişiklik tüm ekranlara (Home, Explore, Profil) yansır.
 // ─────────────────────────────────────────────────────────────────────────────
 export type FollowRelationStatus = 'none' | 'pending' | 'accepted';
 
@@ -45,8 +46,7 @@ type FollowState = {
   unfollowUser: (followerId: string, targetUserId: string) => Promise<void>;
   acceptRequest: (requesterId: string, ownerId: string) => Promise<void>;
   rejectRequest: (requesterId: string, ownerId: string) => Promise<void>;
-  approveAllPending: (ownerId: string) => Promise<number>;
-  seedDemoRequests: (ownerId: string) => Promise<number>;
+  reset: () => void;
 };
 
 export const useFollowStore = create<FollowState>()((set) => ({
@@ -84,15 +84,5 @@ export const useFollowStore = create<FollowState>()((set) => ({
     set({ follows, loadedForViewerId: ownerId });
   },
 
-  approveAllPending: async (ownerId) => {
-    const { follows, approvedCount } = await followService.approveAllPendingRequests(ownerId);
-    set({ follows, loadedForViewerId: ownerId });
-    return approvedCount;
-  },
-
-  seedDemoRequests: async (ownerId) => {
-    const { follows, addedCount } = await followService.seedDemoIncomingRequests(ownerId);
-    set({ follows, loadedForViewerId: ownerId });
-    return addedCount;
-  },
+  reset: () => set({ follows: [], loadedForViewerId: null, loading: false }),
 }));

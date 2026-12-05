@@ -5,9 +5,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { FollowButton, PrivateAccountNotice } from '@/components/profile';
 import { AppText, Avatar } from '@/components/ui';
+import { followService } from '@/services/followService';
 import { userService } from '@/services/userService';
 import { useAuthStore } from '@/store/authStore';
-import { getFollowerIds, getFollowingIds, useFollowStore } from '@/store/followStore';
+import { useFollowStore } from '@/store/followStore';
 import { colors, fonts, radius, spacing } from '@/theme';
 import type { User } from '@/types/models';
 import { canViewPosts } from '@/utils/visibility';
@@ -59,28 +60,19 @@ export default function FollowsListScreen() {
     return canViewPosts(currentUser, resolvedOwner, follows);
   }, [currentUser, resolvedOwner, follows]);
 
-  const ids = useMemo(() => {
-    if (!targetUserId) return [];
-    return listType === 'following'
-      ? getFollowingIds(follows, targetUserId)
-      : getFollowerIds(follows, targetUserId);
-  }, [follows, targetUserId, listType]);
-
   useEffect(() => {
     let active = true;
-    if (!canViewList) {
+    if (!targetUserId || !canViewList) {
       setUsers([]);
       setLoading(false);
       return;
     }
 
     setLoading(true);
-    userService
-      .getUsersByIds(ids)
-      .then((map) => {
-        if (!active) return;
-        const resolved = ids.map((id) => map[id]).filter((u): u is User => Boolean(u));
-        setUsers(resolved);
+    followService
+      .getFollowListUsers(targetUserId, listType)
+      .then((list) => {
+        if (active) setUsers(list);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -89,7 +81,7 @@ export default function FollowsListScreen() {
     return () => {
       active = false;
     };
-  }, [ids, canViewList]);
+  }, [targetUserId, listType, canViewList, follows]);
 
   const title = listType === 'following' ? 'Takip edilenler' : 'Takipçiler';
 

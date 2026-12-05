@@ -5,11 +5,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { PostGrid, ProfileHeader } from '@/components/profile';
 import { AppText, Button, Screen } from '@/components/ui';
 import { postService } from '@/services/postService';
+import { ProfileStats, userService } from '@/services/userService';
 import { useAuthStore } from '@/store/authStore';
 import { useFeedStore } from '@/store/feedStore';
 import {
-  getFollowerIds,
-  getFollowingIds,
   getPendingIncomingIds,
   useFollowStore,
 } from '@/store/followStore';
@@ -26,6 +25,7 @@ export default function ProfileScreen() {
   const loadFollows = useFollowStore((s) => s.loadFollows);
 
   const [posts, setPosts] = useState<FeedPost[]>([]);
+  const [stats, setStats] = useState<ProfileStats>({ postCount: 0, followerCount: 0, followingCount: 0 });
 
   useEffect(() => {
     if (user?.id && loadedForViewerId !== user.id) {
@@ -46,14 +46,21 @@ export default function ProfileScreen() {
     };
   }, [user?.id, user?.username, user?.avatarUrl, feedPostsCount]);
 
-  const followerCount = useMemo(
-    () => (user ? getFollowerIds(follows, user.id).length : 0),
-    [follows, user],
-  );
-  const followingCount = useMemo(
-    () => (user ? getFollowingIds(follows, user.id).length : 0),
-    [follows, user],
-  );
+  useEffect(() => {
+    let active = true;
+    if (!user?.id) return;
+
+    userService.getProfileStats(user.id).then((res) => {
+      if (active) setStats(res);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [user?.id, follows, feedPostsCount]);
+
+  const followerCount = stats.followerCount;
+  const followingCount = stats.followingCount;
   const pendingRequestCount = useMemo(
     () => (user ? getPendingIncomingIds(follows, user.id).length : 0),
     [follows, user],

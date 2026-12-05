@@ -1,5 +1,6 @@
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { AuthError, mapSupabaseAuthError } from '@/services/authErrors';
+import { getAvatarPublicUrl } from '@/services/storageService';
 import type { User } from '@/types/models';
 import { validateEmail, validatePassword, validateUsername } from '@/utils/validation';
 
@@ -52,8 +53,7 @@ function mapProfileRowToUser(row: ProfileRow): User {
     username: row.username,
     displayName: row.display_name,
     bio: row.bio ?? undefined,
-    // avatar_path'ten genel/imzalı URL çözümü Adım 10b'de storage bucket ile bağlanacak.
-    avatarUrl: row.avatar_path && /^https?:\/\//i.test(row.avatar_path) ? row.avatar_path : undefined,
+    avatarUrl: getAvatarPublicUrl(row.avatar_path),
     isPrivate: row.is_private,
     joinedAt: row.joined_at,
   };

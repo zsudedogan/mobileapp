@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, FlatList, Pressable, StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { AppText, Avatar } from '@/components/ui';
-import { userService } from '@/services/userService';
+import { followService } from '@/services/followService';
 import { useAuthStore } from '@/store/authStore';
-import { getPendingIncomingIds, useFollowStore } from '@/store/followStore';
+import { useFollowStore } from '@/store/followStore';
 import { colors, fonts, radius, spacing } from '@/theme';
 import type { User } from '@/types/models';
 
@@ -30,19 +30,18 @@ export default function FollowRequestsScreen() {
     }
   }, [ownerId, loadedForViewerId, loadFollows]);
 
-  const pendingIds = useMemo(
-    () => (ownerId ? getPendingIncomingIds(follows, ownerId) : []),
-    [follows, ownerId],
-  );
-
   useEffect(() => {
     let active = true;
+    if (!ownerId) {
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
-    userService
-      .getUsersByIds(pendingIds)
-      .then((map) => {
-        if (!active) return;
-        setRequesters(pendingIds.map((id) => map[id]).filter((u): u is User => Boolean(u)));
+    followService
+      .getPendingIncomingUsers(ownerId)
+      .then((list) => {
+        if (active) setRequesters(list);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -51,7 +50,7 @@ export default function FollowRequestsScreen() {
     return () => {
       active = false;
     };
-  }, [pendingIds]);
+  }, [ownerId, follows]);
 
   async function handleAction(requesterId: string, action: 'accept' | 'reject') {
     if (!ownerId || busyId) return;
@@ -62,6 +61,11 @@ export default function FollowRequestsScreen() {
       } else {
         await rejectRequest(requesterId, ownerId);
       }
+    } catch (err) {
+      Alert.alert(
+        'İşlem başarısız',
+        err instanceof Error && err.message ? err.message : 'Tekrar dene.',
+      );
     } finally {
       setBusyId(null);
     }
@@ -93,14 +97,6 @@ export default function FollowRequestsScreen() {
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.listContent}
           ItemSeparatorComponent={() => <View style={{ height: spacing.sm + 2 }} />}
-          ListHeaderComponent={
-            <View style={styles.demoNotice}>
-              <Ionicons name="information-circle-outline" size={16} color={colors.brown} style={{ marginTop: 1 }} />
-              <AppText variant="caption" muted style={{ flex: 1 }}>
-                Demo modu · Hesabını gizliye aldığında bu ekranı test edebilmen için örnek takip istekleri oluşturulur.
-              </AppText>
-            </View>
-          }
           ListEmptyComponent={
             <View style={styles.emptyBox}>
               <Ionicons name="checkmark-circle-outline" size={26} color={colors.brown} />

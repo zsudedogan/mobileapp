@@ -31,6 +31,11 @@ export function FollowButton({ targetUser, compact = false, onChanged }: Props) 
     try {
       await action();
       onChanged?.();
+    } catch (err) {
+      Alert.alert(
+        'İşlem başarısız',
+        err instanceof Error && err.message ? err.message : 'Bağlantını kontrol edip tekrar dene.',
+      );
     } finally {
       setBusy(false);
     }
