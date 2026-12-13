@@ -1,9 +1,12 @@
 -- =============================================================================
--- ADIM 13a: TOHUM (SEED) BETİĞİ İÇİN TEK İŞLEMLİ ANKET YARDIMCI RPC'Sİ
--- `story_polls` üzerindeki 2–4 seçenek DEFERRABLE kısıt tetikleyicisi, anket ve
--- seçeneklerinin tek bir PostgreSQL işleminde (transaction) eklenmesini gerektirir.
--- Bu yardımcı fonksiyon YALNIZCA `service_role` tarafından çağrılabilir.
+-- ADIM 13a: TOHUM (SEED) BETİĞİ İÇİN SERVICE_ROLE İZİNLERİ VE ANKET YARDIMCI RPC'Sİ
+-- Yeni Supabase projelerinde public tablolarına service_role için açık GRANT
+-- gerekebilir; bu izinler yalnızca sunucu/yerel admin betiği içindir (anon/istemciye kapalı).
 -- =============================================================================
+
+grant usage on schema public to service_role;
+grant all on all tables in schema public to service_role;
+grant all on all sequences in schema public to service_role;
 
 create or replace function public.seed_attach_poll_to_story(
   p_story_id uuid,
