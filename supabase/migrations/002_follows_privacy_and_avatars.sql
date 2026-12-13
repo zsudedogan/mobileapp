@@ -45,24 +45,24 @@ create trigger on_auth_user_created
   for each row
   execute function public.handle_new_user();
 
--- 1) Türkçe karakter duyarsız arama için unaccent eklentisi ve katlama fonksiyonu
-create extension if not exists unaccent;
-
+-- 1) Türkçe karakter ve büyük/küçük harf duyarsız arama fonksiyonu
+-- Not: unaccent eklentisi şemasına bağlı kalmamak ve kopyalama sırasında karakter
+-- bozulmasını önlemek için Postgres'in yerleşik Unicode kaçışlı translate() kullanılır.
 create or replace function public.fold_turkish(input text)
 returns text
 language sql
 immutable
 as $$
-  select lower(
-    unaccent(
-      replace(
-        replace(
-          replace(coalesce(input, ''), 'İ', 'i'),
-          'I', 'i'
-        ),
-        'ı', 'i'
+  select translate(
+    lower(
+      translate(
+        coalesce(input, ''),
+        U&'\0130I\0131\011E\011F\00DC\00FC\015E\015F\00D6\00F6\00C7\00E7',
+        'iiigguussoocc'
       )
-    )
+    ),
+    U&'\0131\011F\00FC\015F\00F6\00E7',
+    'iguso' || 'c'
   );
 $$;
 
