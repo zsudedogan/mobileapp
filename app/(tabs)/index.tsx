@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { PostCard } from '@/components/feed/PostCard';
+import { StoryBar } from '@/components/story';
 import { AppText, Button } from '@/components/ui';
 import { WeatherCard } from '@/components/weather/WeatherCard';
 import { APP_NAME } from '@/config/app';
 import { useAuthStore } from '@/store/authStore';
 import { applyPostInteractions, useFeedStore } from '@/store/feedStore';
 import { useFollowStore } from '@/store/followStore';
+import { useStoryStore } from '@/store/storyStore';
 import { colors, fonts, radius, spacing } from '@/theme';
 import type { FeedPost } from '@/types/models';
 
@@ -33,6 +35,9 @@ export default function HomeScreen() {
   const loadedForViewerId = useFollowStore((s) => s.loadedForViewerId);
   const loadFollows = useFollowStore((s) => s.loadFollows);
 
+  const storyRings = useStoryStore((s) => s.rings);
+  const loadStoryRings = useStoryStore((s) => s.loadRings);
+
   const [weatherRefreshKey, setWeatherRefreshKey] = useState(0);
 
   useEffect(() => {
@@ -44,8 +49,18 @@ export default function HomeScreen() {
   useEffect(() => {
     if (viewerId) {
       loadFeed(viewerId);
+      loadStoryRings(viewerId);
     }
-  }, [viewerId, follows, loadFeed]);
+  }, [viewerId, follows, loadFeed, loadStoryRings]);
+
+  // Story izleyicisinden veya profil/takip değişikliğinden dönünce story halkalarını tazele.
+  useFocusEffect(
+    useCallback(() => {
+      if (viewerId) {
+        loadStoryRings(viewerId);
+      }
+    }, [viewerId, loadStoryRings]),
+  );
 
   const posts = useMemo(
     () => basePosts.map((post) => applyPostInteractions(post, viewerId, likedByUser, addedComments)),
@@ -56,8 +71,9 @@ export default function HomeScreen() {
     setWeatherRefreshKey((k) => k + 1);
     if (viewerId) {
       loadFeed(viewerId, { refresh: true });
+      loadStoryRings(viewerId);
     }
-  }, [viewerId, loadFeed]);
+  }, [viewerId, loadFeed, loadStoryRings]);
 
   const handleEndReached = useCallback(() => {
     if (viewerId && nextCursor && !loading && !loadingMore) {
@@ -122,30 +138,14 @@ export default function HomeScreen() {
 
         <WeatherCard refreshKey={weatherRefreshKey} />
 
-        {/* Story akışı yeni Supabase altyapısına Adım 11'de taşınacak */}
-        <View style={styles.storyNoticeCard}>
-          <View style={styles.storyNoticeIcon}>
-            <Ionicons name="aperture-outline" size={18} color={colors.brown} />
-          </View>
-          <View style={styles.storyNoticeBody}>
-            <AppText variant="caption" style={styles.storyNoticeTitle}>
-              Story’ler yeni altyapıya taşınıyor
-            </AppText>
-            <AppText variant="caption" muted style={styles.storyNoticeDesc}>
-              24 saatlik story ve anketler Adım 11’de gerçek bulut desteğiyle açılacak.
-            </AppText>
-          </View>
-          <View style={styles.storyNoticeBadge}>
-            <AppText variant="caption" style={styles.storyNoticeBadgeText}>Adım 11</AppText>
-          </View>
-        </View>
+        <StoryBar rings={storyRings} />
 
         <View style={styles.feedHeadingRow}>
           <AppText variant="heading">Akış</AppText>
         </View>
       </View>
     ),
-    [weatherRefreshKey],
+    [weatherRefreshKey, storyRings],
   );
 
   const emptyComponent = useMemo(() => {
@@ -297,51 +297,5 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: spacing.sm,
     paddingVertical: spacing.lg,
-  },
-  storyNoticeCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm + 2,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm + 4,
-    borderRadius: radius.md,
-    backgroundColor: colors.white,
-    borderWidth: 1,
-    borderStyle: 'dashed',
-    borderColor: colors.beigeDeep,
-  },
-  storyNoticeIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: colors.beige,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  storyNoticeBody: {
-    flex: 1,
-    gap: 2,
-  },
-  storyNoticeTitle: {
-    fontFamily: fonts.bodyMedium,
-    color: colors.black,
-    fontSize: 13,
-    lineHeight: 17,
-  },
-  storyNoticeDesc: {
-    fontSize: 12,
-    lineHeight: 16,
-  },
-  storyNoticeBadge: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: radius.pill,
-    backgroundColor: colors.beige,
-  },
-  storyNoticeBadgeText: {
-    fontFamily: fonts.bodyMedium,
-    color: colors.brown,
-    fontSize: 11,
-    lineHeight: 15,
   },
 });

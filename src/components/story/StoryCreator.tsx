@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   Pressable,
   StyleSheet,
@@ -58,6 +58,7 @@ export function StoryCreator() {
 
   const [errors, setErrors] = useState<StoryErrors>({});
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
 
   function clearError(field: keyof StoryErrors) {
     if (errors[field] || errors.form) {
@@ -151,12 +152,13 @@ export function StoryCreator() {
   }
 
   async function handlePublish() {
-    if (!user || !imageUri || submitting) return;
+    if (!user || !imageUri || submitting || submittingRef.current) return;
     if (!validate()) {
       setPreviewing(false);
       return;
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       await storyService.createStory({
@@ -181,6 +183,7 @@ export function StoryCreator() {
         form: err instanceof Error && err.message ? err.message : 'Story paylaşılırken bir sorun oluştu.',
       });
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   }

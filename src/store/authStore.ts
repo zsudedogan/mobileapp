@@ -3,6 +3,7 @@ import { authService, SignInInput, SignUpInput } from '@/services/authService';
 import { storageService } from '@/services/storageService';
 import { useFeedStore } from '@/store/feedStore';
 import { useFollowStore } from '@/store/followStore';
+import { useStoryStore } from '@/store/storyStore';
 import type { User } from '@/types/models';
 import { cleanupLegacyDemoDataOnce } from '@/utils/demoCleanup';
 
@@ -29,6 +30,7 @@ let initPromise: Promise<void> | null = null;
 function clearUserScopedCaches(): void {
   useFollowStore.getState().reset();
   useFeedStore.getState().reset();
+  useStoryStore.getState().reset();
   storageService.clearSignedUrlCache();
 }
 

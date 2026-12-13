@@ -29,7 +29,17 @@ export type Comment = { id: string; postId: string; authorId: string; text: stri
 
 export type PollOption = { id: string; label: string; voteCount: number };
 export type Poll = { id: string; question: string; options: PollOption[] };
-export type Story = { id: string; authorId: string; imageUrl: string; overlayText?: string; poll?: Poll; createdAt: string };
+export type Story = {
+  id: string;
+  authorId: string;
+  imageUrl: string;
+  imagePath?: string; // Özel story-images bucket yolu (expo-image cacheKey için)
+  overlayText?: string;
+  poll?: Poll;
+  createdAt: string;
+  expiresAt?: string;
+  seen?: boolean;
+};
 
 // Hava durumu: ileride havaya göre kombin önerisinde kullanılacak yapılandırılmış model.
 export type WeatherCondition = 'clear' | 'partly_cloudy' | 'cloudy' | 'rain' | 'snow' | 'storm' | 'fog';
