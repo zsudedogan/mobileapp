@@ -48,6 +48,7 @@ export default function RootLayout() {
           <Stack.Screen name="settings/privacy" />
           <Stack.Screen name="settings/follow-requests" />
           <Stack.Screen name="story/[userId]" options={{ animation: 'fade' }} />
+          <Stack.Screen name="camera" options={{ animation: 'slide_from_left' }} />
         </Stack.Protected>
         <Stack.Protected guard={!isSignedIn}>
           <Stack.Screen name="(auth)" />

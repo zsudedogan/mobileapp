@@ -2,7 +2,6 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { AppText, Avatar } from '@/components/ui';
-import { useCreatePostStore } from '@/store/createPostStore';
 import { colors, fonts, spacing } from '@/theme';
 import type { StoryRing } from '@/types/models';
 
@@ -13,11 +12,8 @@ type Props = {
 // Home ekranı üstündeki yatay story halkaları çubuğu.
 // İlk sırada kendi story'm (+ kısayoluyla), ardından görülmemişten görülmüşe takip edilenler.
 export function StoryBar({ rings }: Props) {
-  const setCreateMode = useCreatePostStore((s) => s.setMode);
-
   function openStoryCreator() {
-    setCreateMode('story');
-    router.push('/(tabs)/create');
+    router.push('/camera');
   }
 
   function handleRingPress(ring: StoryRing) {

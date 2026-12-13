@@ -1,5 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  PanResponder,
+  Pressable,
+  RefreshControl,
+  StyleSheet,
+  View,
+} from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -39,6 +48,33 @@ export default function HomeScreen() {
   const loadStoryRings = useStoryStore((s) => s.loadRings);
 
   const [weatherRefreshKey, setWeatherRefreshKey] = useState(0);
+  const openingCameraRef = useRef(false);
+
+  const openStoryCamera = useCallback(() => {
+    if (openingCameraRef.current) return;
+    openingCameraRef.current = true;
+    router.push('/camera');
+    setTimeout(() => {
+      openingCameraRef.current = false;
+    }, 500);
+  }, []);
+
+  // Sol kenardan sağa kaydırınca Instagram tarzı tam ekran Story kamerasını açar
+  // (yatay gönderi kaydırması ve StoryBar ile çakışmaz).
+  const edgeSwipeResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => false,
+        onMoveShouldSetPanResponder: (_evt, g) =>
+          g.dx > 14 && Math.abs(g.dx) > Math.abs(g.dy) * 1.4,
+        onPanResponderRelease: (_evt, g) => {
+          if (g.dx > 42 || g.vx > 0.35) {
+            openStoryCamera();
+          }
+        },
+      }),
+    [openStoryCamera],
+  );
 
   useEffect(() => {
     if (viewerId && loadedForViewerId !== viewerId) {
@@ -116,6 +152,15 @@ export default function HomeScreen() {
 
           <View style={styles.topActions}>
             <Pressable
+              onPress={openStoryCamera}
+              accessibilityRole="button"
+              accessibilityLabel="Story kamerasını aç"
+              style={({ pressed }) => [styles.aiButton, pressed && styles.newPostPressed]}
+            >
+              <Ionicons name="camera-outline" size={19} color={colors.black} />
+            </Pressable>
+
+            <Pressable
               onPress={() => router.push('/(tabs)/stylist')}
               accessibilityRole="button"
               accessibilityLabel="AI Stylist’i aç"
@@ -145,7 +190,7 @@ export default function HomeScreen() {
         </View>
       </View>
     ),
-    [weatherRefreshKey, storyRings],
+    [weatherRefreshKey, storyRings, openStoryCamera],
   );
 
   const emptyComponent = useMemo(() => {
@@ -216,6 +261,13 @@ export default function HomeScreen() {
             tintColor={colors.brown}
           />
         }
+      />
+
+      {/* Instagram tarzı sol kenardan sağa kaydırarak Story kamerasını açma alanı */}
+      <View
+        {...edgeSwipeResponder.panHandlers}
+        style={styles.edgeSwipeZone}
+        pointerEvents="box-only"
       />
     </SafeAreaView>
   );
@@ -297,5 +349,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: spacing.sm,
     paddingVertical: spacing.lg,
+  },
+  edgeSwipeZone: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    width: 24,
+    zIndex: 20,
   },
 });
