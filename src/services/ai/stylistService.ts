@@ -1,21 +1,20 @@
-import { ACTIVE_STYLIST_PROVIDER } from '@/config/ai';
+import { ACTIVE_STYLIST_PROVIDER, StylistProviderMode } from '@/config/ai';
 import { DemoStylistProvider, needsWeatherContext } from '@/services/ai/demoStylist';
+import { RemoteStylistProvider } from '@/services/ai/remoteStylist';
 import { weatherService } from '@/services/weatherService';
 import type { WeatherData } from '@/types/models';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // AI STYLIST SERVİS ARAYÜZÜ
-//
-// GERÇEK AI ENTEGRASYONU NOTU:
-// İleride gerçek bir yapay zekâ modeline geçildiğinde ekranlar ve store
-// değişmez; yalnızca `StylistProvider` arayüzünü uygulayan yeni bir provider
-// eklenip `src/config/ai.ts` üzerinden aktif edilir.
-//
-// GÜVENLİK KURALI:
-// AI API anahtarları ASLA mobil uygulama paketine (client kodu veya .env)
-// konmamalıdır. Gerçek AI çağrıları mutlaka kendi sunucu katmanımızdan
-// (ör. Supabase Edge Function) geçmelidir.
+// Ekranlar yalnızca bu servisi çağırır; sağlayıcı seçimi (`remote` | `demo`)
+// merkezi olarak burada yönetilir. Uzak çağrı başarısız olursa ASLA sessizce
+// demoya düşülmez; kullanıcı isterse arayüzden açıkça demo moda geçebilir.
 // ─────────────────────────────────────────────────────────────────────────────
+
+export type StylistHistoryItem = {
+  role: 'user' | 'assistant';
+  text: string;
+};
 
 export type StylistContext = {
   weather?: WeatherData | null;
@@ -26,8 +25,9 @@ export type StylistContext = {
 export type StylistRequest = {
   question: string;
   context?: StylistContext;
-  // Bugün kullanılmaz; ileride fotoğraf analizi eklendiğinde görsel URI'lerini taşır.
   imageUris?: string[];
+  history?: StylistHistoryItem[];
+  providerOverride?: StylistProviderMode;
 };
 
 export type StylistReply = {
@@ -41,21 +41,22 @@ export interface StylistProvider {
 }
 
 const demoProvider = new DemoStylistProvider();
+const remoteProvider = new RemoteStylistProvider();
 
-function getActiveProvider(): StylistProvider {
-  // Şimdilik yalnızca demo provider uygulanmıştır; gerçek AI provider'ı backend
-  // (ör. Supabase Edge Function) hazır olunca buraya bağlanacaktır.
-  if (ACTIVE_STYLIST_PROVIDER === 'demo') {
-    return demoProvider;
-  }
-  return demoProvider;
+function resolveProvider(mode: StylistProviderMode): StylistProvider {
+  return mode === 'demo' ? demoProvider : remoteProvider;
 }
 
-export const stylistService: StylistProvider = {
+export const stylistService: StylistProvider & {
+  getDefaultProviderMode: () => StylistProviderMode;
+} = {
+  getDefaultProviderMode: () => ACTIVE_STYLIST_PROVIDER,
+
   async ask(request) {
     let context: StylistContext = { ...(request.context ?? {}) };
 
-    // Hava durumu veya "bugün" içeren sorularda Adım 3'teki gerçek weatherService çağrılır.
+    // Hava durumu veya "bugün" içeren sorularda gerçek weatherService çağrılır.
+    // Veri alınamazsa weatherError = true işaretlenir; stilist uydurmak yerine dürüstçe söyler.
     if (needsWeatherContext(request.question) && context.weather === undefined) {
       try {
         context.weather = await weatherService.getCurrentWeather();
@@ -65,7 +66,8 @@ export const stylistService: StylistProvider = {
       }
     }
 
-    return getActiveProvider().ask({
+    const mode = request.providerOverride ?? ACTIVE_STYLIST_PROVIDER;
+    return resolveProvider(mode).ask({
       ...request,
       context,
     });

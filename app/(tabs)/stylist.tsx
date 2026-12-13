@@ -1,8 +1,9 @@
-import { ComponentRef, useEffect, useRef } from 'react';
+import { ComponentRef, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -10,35 +11,171 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { Image } from 'expo-image';
+import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { AppText } from '@/components/ui';
-import { STYLIST_SAMPLE_QUESTIONS } from '@/config/ai';
+import { AppText, Button } from '@/components/ui';
+import { STYLIST_PHOTO_SAMPLE_QUESTIONS, STYLIST_SAMPLE_QUESTIONS } from '@/config/ai';
 import { StylistMessage, useStylistStore } from '@/store/stylistStore';
 import { colors, fonts, radius, spacing } from '@/theme';
+
+const MAX_INPUT_LENGTH = 1000;
 
 export default function StylistScreen() {
   const messages = useStylistStore((s) => s.messages);
   const draftInput = useStylistStore((s) => s.draftInput);
+  const draftImageUri = useStylistStore((s) => s.draftImageUri);
   const sending = useStylistStore((s) => s.sending);
+  const providerMode = useStylistStore((s) => s.providerMode);
+  const photoConsentGranted = useStylistStore((s) => s.photoConsentGranted);
+  const error = useStylistStore((s) => s.error);
+
   const setDraftInput = useStylistStore((s) => s.setDraftInput);
+  const setDraftImageUri = useStylistStore((s) => s.setDraftImageUri);
+  const setProviderMode = useStylistStore((s) => s.setProviderMode);
+  const setPhotoConsent = useStylistStore((s) => s.setPhotoConsent);
   const sendMessage = useStylistStore((s) => s.sendMessage);
+  const retryLastFailed = useStylistStore((s) => s.retryLastFailed);
   const clearHistory = useStylistStore((s) => s.clearHistory);
 
+  const [consentModalVisible, setConsentModalVisible] = useState(false);
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
+  const isRemote = providerMode === 'remote';
+
   useEffect(() => {
-    if (messages.length > 0 || sending) {
+    if (messages.length > 0 || sending || error) {
       const timer = setTimeout(() => {
         scrollRef.current?.scrollToEnd({ animated: true });
       }, 60);
       return () => clearTimeout(timer);
     }
-  }, [messages.length, sending]);
+  }, [messages.length, sending, error]);
 
   function handleSend() {
-    if (!draftInput.trim() || sending) return;
-    sendMessage(draftInput);
+    if (sending) return;
+    const trimmed = draftInput.trim();
+    if (!trimmed) {
+      if (draftImageUri) {
+        sendMessage('Bu kombine ne eklemeliyim?');
+      }
+      return;
+    }
+    sendMessage(trimmed);
+  }
+
+  async function pickFromGallery() {
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert(
+          'Fotoğraf izni gerekli',
+          'Galeriden kombin fotoğrafı seçebilmek için telefon Ayarları’ndan Expo Go için fotoğraf izni verebilirsin.',
+        );
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.85,
+      });
+
+      if (!result.canceled && result.assets[0]?.uri) {
+        setDraftImageUri(result.assets[0].uri);
+      }
+    } catch {
+      Alert.alert('Fotoğraf alınamadı', 'Galeriden fotoğraf seçilirken bir sorun oluştu.');
+    }
+  }
+
+  async function takePhotoWithCamera() {
+    try {
+      const permission = await ImagePicker.requestCameraPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert(
+          'Kamera izni gerekli',
+          'Fotoğraf çekebilmek için telefon Ayarları’ndan Expo Go için kamera izni verebilirsin.',
+        );
+        return;
+      }
+
+      const result = await ImagePicker.launchCameraAsync({
+        mediaTypes: ['images'],
+        quality: 0.85,
+      });
+
+      if (!result.canceled && result.assets[0]?.uri) {
+        setDraftImageUri(result.assets[0].uri);
+      }
+    } catch {
+      Alert.alert('Kamera açılamadı', 'Fiziksel cihazda tekrar deneyebilirsin.');
+    }
+  }
+
+  function openPhotoSourceChooser() {
+    Alert.alert(
+      'Kombin fotoğrafı ekle',
+      'Analiz için tek bir fotoğraf seçebilirsin.',
+      [
+        { text: 'Galeriden seç', onPress: pickFromGallery },
+        { text: 'Kamerayla çek', onPress: takePhotoWithCamera },
+        { text: 'Vazgeç', style: 'cancel' },
+      ],
+    );
+  }
+
+  function handlePressAddPhoto() {
+    if (sending) return;
+    if (!isRemote) {
+      Alert.alert(
+        'Yapay zekâ modu gerekli',
+        'Fotoğraf analizi yalnızca yapay zekâ modunda çalışır. Yapay zekâ moduna geçmek ister misin?',
+        [
+          { text: 'Vazgeç', style: 'cancel' },
+          {
+            text: 'Yapay zekâya geç',
+            onPress: () => {
+              setProviderMode('remote');
+              if (!photoConsentGranted) {
+                setConsentModalVisible(true);
+              } else {
+                openPhotoSourceChooser();
+              }
+            },
+          },
+        ],
+      );
+      return;
+    }
+
+    if (!photoConsentGranted) {
+      setConsentModalVisible(true);
+      return;
+    }
+
+    openPhotoSourceChooser();
+  }
+
+  function handleAcceptPhotoConsent() {
+    setPhotoConsent(true);
+    setConsentModalVisible(false);
+    setTimeout(() => openPhotoSourceChooser(), 120);
+  }
+
+  function handleRevokePhotoConsent() {
+    Alert.alert(
+      'Fotoğraf analizi onayını geri al',
+      'Onayı geri alırsan tekrar fotoğraf eklemek istediğinde yeniden onay sorulur.',
+      [
+        { text: 'Vazgeç', style: 'cancel' },
+        {
+          text: 'Onayı geri al',
+          style: 'destructive',
+          onPress: () => setPhotoConsent(false),
+        },
+      ],
+    );
   }
 
   function handleConfirmClear() {
@@ -79,13 +216,40 @@ export default function StylistScreen() {
         ) : null}
       </View>
 
-      {/* Kalıcı, dürüst Demo bandı */}
-      <View style={styles.demoBanner}>
-        <Ionicons name="information-circle-outline" size={16} color={colors.brown} style={{ marginTop: 1 }} />
-        <AppText variant="caption" muted style={styles.demoBannerText}>
-          Demo: yanıtlar hazır stil kurallarına dayanır, yapay zekâ henüz bağlı değil.
-        </AppText>
-      </View>
+      {/* Mod durum bandı: Yapay zekâ modu veya Demo modu (dürüst etiketleme) */}
+      {isRemote ? (
+        <View style={styles.aiBanner}>
+          <Ionicons name="sparkles" size={14} color={colors.brown} style={{ marginTop: 1 }} />
+          <AppText variant="caption" muted style={styles.bannerText}>
+            Yapay zekâ destekli, yanıtlar hatalı olabilir.
+          </AppText>
+          {photoConsentGranted ? (
+            <Pressable
+              onPress={handleRevokePhotoConsent}
+              hitSlop={6}
+              accessibilityRole="button"
+              style={({ pressed }) => pressed && { opacity: 0.65 }}
+            >
+              <AppText variant="caption" style={styles.bannerActionText}>Fotoğraf izni</AppText>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : (
+        <View style={styles.demoBanner}>
+          <Ionicons name="information-circle-outline" size={16} color={colors.brown} style={{ marginTop: 1 }} />
+          <AppText variant="caption" muted style={styles.bannerText}>
+            Demo: yanıtlar hazır stil kurallarına dayanır, yapay zekâ bağlantısı kapalı.
+          </AppText>
+          <Pressable
+            onPress={() => setProviderMode('remote')}
+            hitSlop={6}
+            accessibilityRole="button"
+            style={({ pressed }) => [styles.switchBackPill, pressed && { opacity: 0.75 }]}
+          >
+            <AppText variant="caption" style={styles.switchBackText}>AI’a dön</AppText>
+          </Pressable>
+        </View>
+      )}
 
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -107,7 +271,7 @@ export default function StylistScreen() {
                   Bugün ne kombinliyoruz?
                 </AppText>
                 <AppText variant="caption" muted style={styles.welcomeSubtitle}>
-                  Parça kombinleme, ayakkabı, aksesuar, renk uyumu veya bugünkü hava durumuna göre giyim için sorabilirsin.
+                  Parça kombinleme, ayakkabı, aksesuar, renk uyumu veya bugünkü hava durumuna göre giyim için sorabilir; istersen kombin fotoğrafını ekleyebilirsin.
                 </AppText>
               </View>
 
@@ -146,40 +310,145 @@ export default function StylistScreen() {
                   <AppText variant="caption" muted>Stilist yazıyor…</AppText>
                 </View>
               ) : null}
+
+              {/* Hız sınırı / ağ / sağlayıcı hata kartı (sessizce demoya düşmez) */}
+              {error && !sending ? (
+                <View style={styles.errorCard}>
+                  <View style={styles.errorHeader}>
+                    <Ionicons
+                      name={error.code === 'RATE_LIMITED' ? 'time-outline' : 'alert-circle-outline'}
+                      size={18}
+                      color={colors.brown}
+                    />
+                    <AppText variant="caption" style={styles.errorTitle}>
+                      {error.code === 'RATE_LIMITED' ? 'Günlük limit doldu' : 'Yanıt alınamadı'}
+                    </AppText>
+                  </View>
+                  <AppText variant="caption" muted style={styles.errorBody}>
+                    {error.message}
+                  </AppText>
+                  <View style={styles.errorActions}>
+                    {error.retryable ? (
+                      <Pressable
+                        onPress={retryLastFailed}
+                        accessibilityRole="button"
+                        style={({ pressed }) => [styles.retryBtn, pressed && { opacity: 0.8 }]}
+                      >
+                        <Ionicons name="refresh-outline" size={14} color={colors.white} />
+                        <AppText variant="caption" style={styles.retryBtnText}>Tekrar dene</AppText>
+                      </Pressable>
+                    ) : null}
+
+                    {isRemote ? (
+                      <Pressable
+                        onPress={() => setProviderMode('demo')}
+                        accessibilityRole="button"
+                        style={({ pressed }) => [styles.demoFallbackBtn, pressed && { opacity: 0.75 }]}
+                      >
+                        <AppText variant="caption" style={styles.demoFallbackText}>
+                          Demo moda geç
+                        </AppText>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                </View>
+              ) : null}
             </View>
           )}
         </ScrollView>
 
         {/* Alt yazma alanı */}
         <View style={styles.composer}>
-          {/* Devre dışı fotoğraf analizi alanı (çalışıyormuş gibi davranmaz) */}
-          <View style={styles.disabledPhotoRow}>
-            <View style={styles.disabledPhotoPill} accessibilityState={{ disabled: true }}>
-              <Ionicons name="camera-outline" size={15} color={colors.brownSoft} />
-              <AppText variant="caption" style={styles.disabledPhotoText}>
-                Fotoğraf ekle · Fotoğraf analizi yakında
-              </AppText>
+          {/* Seçili fotoğraf önizlemesi + hızlı fotoğraflı soru çipleri */}
+          {draftImageUri ? (
+            <View style={styles.attachmentArea}>
+              <View style={styles.thumbRow}>
+                <View style={styles.thumbWrap}>
+                  <Image source={{ uri: draftImageUri }} style={styles.thumbImg} contentFit="cover" />
+                  <Pressable
+                    onPress={() => setDraftImageUri(null)}
+                    disabled={sending}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel="Fotoğrafı kaldır"
+                    style={styles.removeThumbBtn}
+                  >
+                    <Ionicons name="close" size={13} color={colors.white} />
+                  </Pressable>
+                </View>
+                <View style={styles.thumbMeta}>
+                  <AppText variant="caption" style={styles.thumbTitle}>
+                    Kombin fotoğrafı eklendi
+                  </AppText>
+                  <AppText variant="caption" muted style={styles.thumbHint}>
+                    Analiz için gönderilir, sunucuda saklanmaz.
+                  </AppText>
+                </View>
+              </View>
+
+              {!draftInput.trim() ? (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.photoChipsRow}
+                >
+                  {STYLIST_PHOTO_SAMPLE_QUESTIONS.map((sample) => (
+                    <Pressable
+                      key={sample}
+                      onPress={() => setDraftInput(sample)}
+                      style={({ pressed }) => [styles.photoSampleChip, pressed && { opacity: 0.75 }]}
+                    >
+                      <AppText variant="caption" style={styles.photoSampleText}>{sample}</AppText>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              ) : null}
             </View>
-          </View>
+          ) : null}
 
           <View style={styles.inputRow}>
+            <Pressable
+              onPress={handlePressAddPhoto}
+              disabled={sending}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel="Kombin fotoğrafı ekle"
+              style={({ pressed }) => [
+                styles.photoButton,
+                draftImageUri && styles.photoButtonActive,
+                sending && styles.sendButtonDisabled,
+                pressed && { opacity: 0.75 },
+              ]}
+            >
+              <Ionicons
+                name={draftImageUri ? 'image' : 'camera-outline'}
+                size={20}
+                color={draftImageUri ? colors.white : colors.black}
+              />
+            </Pressable>
+
             <TextInput
               value={draftInput}
               onChangeText={(text) => setDraftInput(text)}
-              placeholder="Kombin sorunu yaz…"
+              placeholder={
+                draftImageUri
+                  ? 'Fotoğraf hakkında sorunu yaz…'
+                  : 'Kombin sorunu yaz…'
+              }
               placeholderTextColor={colors.brownSoft}
               multiline
-              maxLength={400}
+              maxLength={MAX_INPUT_LENGTH}
               style={styles.input}
             />
+
             <Pressable
               onPress={handleSend}
-              disabled={!draftInput.trim() || sending}
+              disabled={(!draftInput.trim() && !draftImageUri) || sending}
               accessibilityRole="button"
               accessibilityLabel="Soruyu gönder"
               style={({ pressed }) => [
                 styles.sendButton,
-                (!draftInput.trim() || sending) && styles.sendButtonDisabled,
+                ((!draftInput.trim() && !draftImageUri) || sending) && styles.sendButtonDisabled,
                 pressed && { opacity: 0.8 },
               ]}
             >
@@ -188,6 +457,44 @@ export default function StylistScreen() {
           </View>
         </View>
       </KeyboardAvoidingView>
+
+      {/* İlk kullanım fotoğraf analizi gizlilik onayı penceresi */}
+      <Modal
+        visible={consentModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setConsentModalVisible(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalIcon}>
+              <Ionicons name="shield-checkmark-outline" size={24} color={colors.brown} />
+            </View>
+            <AppText variant="heading" style={styles.modalTitle}>
+              Fotoğraf analizi gizlilik bildirimi
+            </AppText>
+            <AppText variant="caption" muted style={styles.modalBody}>
+              Seçeceğin fotoğraf kombin önerisi üretmek için yapay zekâ servisine gönderilir. Stilo bu fotoğrafı kendi sunucularında saklamaz ve arşivlemez. Gönderilen görselin işlenmesi yapay zekâ sağlayıcısının kendi gizlilik koşullarına tabidir. Bu onayı dilediğin zaman geri alabilirsin.
+            </AppText>
+
+            <View style={styles.modalButtons}>
+              <View style={{ flex: 1 }}>
+                <Button
+                  label="Vazgeç"
+                  variant="secondary"
+                  onPress={() => setConsentModalVisible(false)}
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Button
+                  label="Devam et"
+                  onPress={handleAcceptPhotoConsent}
+                />
+              </View>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -207,20 +514,42 @@ function MessageBubble({
     return (
       <View style={styles.userRow}>
         <View style={styles.userBubble}>
+          {message.localImageUri ? (
+            <Image
+              source={{ uri: message.localImageUri }}
+              style={styles.userPhoto}
+              contentFit="cover"
+            />
+          ) : message.hasImage ? (
+            <View style={styles.userPhotoBadge}>
+              <Ionicons name="image-outline" size={12} color={colors.beige} />
+              <AppText variant="caption" style={styles.userPhotoBadgeText}>
+                Fotoğraflı soru
+              </AppText>
+            </View>
+          ) : null}
           <AppText variant="body" style={styles.userText}>{message.text}</AppText>
         </View>
       </View>
     );
   }
 
+  const isAi = message.source === 'ai';
+
   return (
     <View style={styles.stylistRow}>
       <View style={styles.stylistBubble}>
         <View style={styles.stylistHeader}>
-          <Ionicons name="sparkles" size={12} color={colors.brown} />
-          <AppText variant="caption" style={styles.stylistLabel}>
-            {message.source === 'ai' ? 'AI Stylist' : 'Stilist · Demo'}
-          </AppText>
+          <View style={[styles.sourcePill, isAi && styles.sourcePillAi]}>
+            <Ionicons
+              name={isAi ? 'sparkles' : 'construct-outline'}
+              size={11}
+              color={isAi ? colors.brown : colors.textMuted}
+            />
+            <AppText variant="caption" style={[styles.stylistLabel, !isAi && styles.demoLabel]}>
+              {isAi ? 'Yapay Zekâ · AI Stylist' : 'Stilist · Demo'}
+            </AppText>
+          </View>
         </View>
         <AppText variant="body" style={styles.stylistText}>{message.text}</AppText>
       </View>
@@ -281,9 +610,22 @@ const styles = StyleSheet.create({
     fontFamily: fonts.bodyMedium,
     color: colors.textMuted,
   },
+  aiBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginHorizontal: spacing.lg,
+    marginBottom: spacing.sm,
+    paddingHorizontal: spacing.md - 2,
+    paddingVertical: 8,
+    borderRadius: radius.md,
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
   demoBanner: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     gap: spacing.sm,
     marginHorizontal: spacing.lg,
     marginBottom: spacing.sm,
@@ -294,10 +636,26 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.beigeDeep,
   },
-  demoBannerText: {
+  bannerText: {
     flex: 1,
     fontSize: 12,
-    lineHeight: 17,
+    lineHeight: 16,
+  },
+  bannerActionText: {
+    fontSize: 11,
+    fontFamily: fonts.bodyMedium,
+    color: colors.brown,
+  },
+  switchBackPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: radius.pill,
+    backgroundColor: colors.black,
+  },
+  switchBackText: {
+    fontSize: 11,
+    fontFamily: fonts.bodyMedium,
+    color: colors.white,
   },
   scrollContent: {
     flexGrow: 1,
@@ -370,6 +728,28 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
     borderBottomRightRadius: radius.sm,
     backgroundColor: colors.black,
+    gap: spacing.sm,
+  },
+  userPhoto: {
+    width: 170,
+    aspectRatio: 4 / 5,
+    borderRadius: radius.md,
+    backgroundColor: colors.brown,
+  },
+  userPhotoBadge: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radius.pill,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+  },
+  userPhotoBadgeText: {
+    color: colors.beige,
+    fontSize: 11,
+    lineHeight: 14,
   },
   userText: {
     color: colors.white,
@@ -388,17 +768,32 @@ const styles = StyleSheet.create({
     backgroundColor: colors.white,
     borderWidth: 1,
     borderColor: colors.border,
-    gap: 6,
+    gap: 8,
   },
   stylistHeader: {
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  sourcePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radius.pill,
+    backgroundColor: colors.cream,
+  },
+  sourcePillAi: {
+    backgroundColor: colors.beige,
   },
   stylistLabel: {
     fontFamily: fonts.bodyMedium,
     fontSize: 11,
+    lineHeight: 14,
     color: colors.brown,
+  },
+  demoLabel: {
+    color: colors.textMuted,
   },
   stylistText: {
     fontSize: 14,
@@ -437,6 +832,61 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
   },
+  errorCard: {
+    padding: spacing.md,
+    borderRadius: radius.lg,
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.beigeDeep,
+    gap: spacing.sm,
+  },
+  errorHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  errorTitle: {
+    fontFamily: fonts.bodyMedium,
+    color: colors.black,
+    fontSize: 13,
+  },
+  errorBody: {
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  errorActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+    marginTop: 2,
+  },
+  retryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: radius.pill,
+    backgroundColor: colors.black,
+  },
+  retryBtnText: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 12,
+    color: colors.white,
+  },
+  demoFallbackBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: radius.pill,
+    backgroundColor: colors.beige,
+    borderWidth: 1,
+    borderColor: colors.beigeDeep,
+  },
+  demoFallbackText: {
+    fontFamily: fonts.bodyMedium,
+    fontSize: 12,
+    color: colors.brown,
+  },
   composer: {
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.sm,
@@ -446,31 +896,88 @@ const styles = StyleSheet.create({
     borderTopColor: colors.border,
     backgroundColor: colors.cream,
   },
-  disabledPhotoRow: {
-    flexDirection: 'row',
+  attachmentArea: {
+    gap: spacing.sm,
   },
-  disabledPhotoPill: {
+  thumbRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: spacing.sm + 2,
+    padding: spacing.sm,
+    borderRadius: radius.md,
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  thumbWrap: {
+    width: 52,
+    height: 64,
+    borderRadius: radius.sm,
+    overflow: 'hidden',
+    backgroundColor: colors.beige,
+  },
+  thumbImg: {
+    width: '100%',
+    height: '100%',
+  },
+  removeThumbBtn: {
+    position: 'absolute',
+    top: 3,
+    right: 3,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: 'rgba(17, 17, 17, 0.78)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  thumbMeta: {
+    flex: 1,
+    gap: 2,
+  },
+  thumbTitle: {
+    fontFamily: fonts.bodyMedium,
+    color: colors.black,
+    fontSize: 13,
+  },
+  thumbHint: {
+    fontSize: 11,
+    lineHeight: 15,
+  },
+  photoChipsRow: {
+    gap: spacing.xs + 2,
+  },
+  photoSampleChip: {
     paddingHorizontal: 11,
-    paddingVertical: 5,
+    paddingVertical: 6,
     borderRadius: radius.pill,
     backgroundColor: colors.beige,
     borderWidth: 1,
-    borderStyle: 'dashed',
     borderColor: colors.beigeDeep,
-    opacity: 0.72,
   },
-  disabledPhotoText: {
-    fontSize: 11,
-    lineHeight: 15,
-    color: colors.textMuted,
+  photoSampleText: {
+    fontSize: 12,
+    fontFamily: fonts.bodyMedium,
+    color: colors.brown,
   },
   inputRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',
     gap: spacing.sm,
+  },
+  photoButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  photoButtonActive: {
+    backgroundColor: colors.brown,
+    borderColor: colors.brown,
   },
   input: {
     flex: 1,
@@ -496,5 +1003,42 @@ const styles = StyleSheet.create({
   },
   sendButtonDisabled: {
     opacity: 0.35,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(17, 17, 17, 0.55)',
+    justifyContent: 'center',
+    padding: spacing.lg,
+  },
+  modalCard: {
+    padding: spacing.lg,
+    borderRadius: radius.lg,
+    backgroundColor: colors.cream,
+    borderWidth: 1,
+    borderColor: colors.border,
+    gap: spacing.md,
+    alignItems: 'center',
+  },
+  modalIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: colors.beige,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalTitle: {
+    textAlign: 'center',
+  },
+  modalBody: {
+    textAlign: 'center',
+    lineHeight: 20,
+    fontSize: 13,
+  },
+  modalButtons: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    width: '100%',
+    marginTop: spacing.xs,
   },
 });

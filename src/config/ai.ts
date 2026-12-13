@@ -1,18 +1,27 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // AI STYLIST PROVIDER YAPILANDIRMASI
-// Aktif provider tek bir yerden seçilir. Şimdilik yalnızca 'demo' aktiftir.
-// Gerçek AI bağlantısı eklendiğinde API anahtarı asla bu uygulamaya konmaz;
-// çağrılar sunucu katmanı (ör. Supabase Edge Function) üzerinden yapılır.
+// Varsayılan sağlayıcı 'remote' (Supabase Edge Function -> AI sağlayıcısı).
+// 'demo' seçeneği geliştirme ve çevrimdışı kullanım için korunur; uzak çağrı
+// başarısız olursa ASLA sessizce demoya düşülmez, kullanıcıya seçenek sunulur.
+//
+// GÜVENLİK: Yapay zekâ API anahtarı burada veya .env'de yer almaz; yalnızca
+// Supabase Edge Function secrets (AI_API_KEY) içinde tutulur.
 // ─────────────────────────────────────────────────────────────────────────────
-export type StylistProviderMode = 'demo' | 'ai';
+export type StylistProviderMode = 'demo' | 'remote';
 
-export const ACTIVE_STYLIST_PROVIDER: StylistProviderMode = 'demo';
+export const ACTIVE_STYLIST_PROVIDER: StylistProviderMode = 'remote';
 
 export const STYLIST_SAMPLE_QUESTIONS = [
+  'Bu kombine ne eklemeliyim?',
+  'Bu renkler uyumlu mu?',
   'Bu yeşil çantayı nasıl kombinleyebilirim?',
   'Bu kazağın altına ne giyebilirim?',
   'Bu kombine hangi ayakkabı gider?',
-  'Bu kombine hangi aksesuarları eklemeliyim?',
-  'Bu renkler birbiriyle uyumlu mu?',
   'Bugünkü hava durumuna göre nasıl giyinmeliyim?',
+] as const;
+
+export const STYLIST_PHOTO_SAMPLE_QUESTIONS = [
+  'Bu kombine ne eklemeliyim?',
+  'Bu renkler uyumlu mu?',
+  'Bu kombine hangi ayakkabı gider?',
 ] as const;

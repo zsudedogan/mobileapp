@@ -43,11 +43,19 @@ export type PreparedJpegUpload = {
   byteLength: number;
 };
 
-// Görseli uzun kenarı en fazla `maxDimension` olacak şekilde JPEG'e yeniden kodlar.
-export async function prepareJpegForUpload(
+export type PreparedJpegBase64 = {
+  base64: string;
+  mimeType: 'image/jpeg';
+  width: number;
+  height: number;
+  byteLength: number;
+};
+
+// Görseli uzun kenarı en fazla `maxDimension` olacak şekilde JPEG'e yeniden kodlar ve base64 döndürür.
+export async function prepareJpegBase64(
   localUri: string,
   options: { maxDimension: number; compress?: number },
-): Promise<PreparedJpegUpload> {
+): Promise<PreparedJpegBase64> {
   const { maxDimension, compress = 0.82 } = options;
 
   // 1) Önce mevcut boyutları okumak için context'i yükle
@@ -69,7 +77,7 @@ export async function prepareJpegForUpload(
     targetRef = await resizeContext.renderAsync();
   }
 
-  // 3) JPEG olarak kaydet + base64 al -> ArrayBuffer'a çevir
+  // 3) JPEG olarak kaydet + base64 al
   const saved = await targetRef.saveAsync({
     format: SaveFormat.JPEG,
     compress,
@@ -80,12 +88,31 @@ export async function prepareJpegForUpload(
     throw new Error('Görsel yükleme için hazırlanamadı.');
   }
 
-  const arrayBuffer = base64ToArrayBuffer(saved.base64);
+  const cleanBase64 = saved.base64.replace(/\s+/g, '');
+  const padding = cleanBase64.endsWith('==') ? 2 : cleanBase64.endsWith('=') ? 1 : 0;
+  const byteLength = Math.floor((cleanBase64.length * 3) / 4) - padding;
+
   return {
-    arrayBuffer,
-    contentType: 'image/jpeg',
+    base64: cleanBase64,
+    mimeType: 'image/jpeg',
     width: saved.width,
     height: saved.height,
+    byteLength,
+  };
+}
+
+// Görseli uzun kenarı en fazla `maxDimension` olacak şekilde JPEG'e yeniden kodlar ve ArrayBuffer döndürür.
+export async function prepareJpegForUpload(
+  localUri: string,
+  options: { maxDimension: number; compress?: number },
+): Promise<PreparedJpegUpload> {
+  const prepared = await prepareJpegBase64(localUri, options);
+  const arrayBuffer = base64ToArrayBuffer(prepared.base64);
+  return {
+    arrayBuffer,
+    contentType: prepared.mimeType,
+    width: prepared.width,
+    height: prepared.height,
     byteLength: arrayBuffer.byteLength,
   };
 }
