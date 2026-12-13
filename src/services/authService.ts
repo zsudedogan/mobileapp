@@ -7,21 +7,28 @@ import { validateEmail, validatePassword, validateUsername } from '@/utils/valid
 // ─────────────────────────────────────────────────────────────────────────────
 // GERÇEK KİMLİK DOĞRULAMA SERVİSİ (Supabase Auth + public.profiles)
 //
-// GÜVENLİK KARARI (Giriş yöntemi):
-// Giriş yalnızca E-POSTA + ŞİFRE ile yapılır. Kullanıcı adından e-posta
-// çözen herkese açık bir RPC bilerek yazılmadı; çünkü bu tür bir uç nokta
-// herhangi birinin kullanıcı adlarından gerçek e-posta adreslerini toplamasına
-// (account enumeration / PII sızıntısı) yol açar.
+// GÜVENLİK KARARLARI:
+// 1) Giriş yalnızca E-POSTA + ŞİFRE ile yapılır (account enumeration / PII koruması).
+// 2) E-posta doğrulama Expo Go uyumluluğu için 6 haneli OTP (verifyOtp type: 'signup')
+//    ile yapılır; derin bağlantı (deep link) gerektirmez.
+// 3) Doğrulanmamış bir oturum (email_confirmed_at boşsa) giriş yapmış sayılmaz.
 // ─────────────────────────────────────────────────────────────────────────────
 
 export { AuthError } from '@/services/authErrors';
-export type { AuthErrorField } from '@/services/authErrors';
+export type { AuthErrorCode, AuthErrorField } from '@/services/authErrors';
 
 export type SignUpInput = { email: string; username: string; password: string };
 export type SignInInput = { email: string; password: string };
+export type VerifyEmailOtpInput = { email: string; token: string };
+
+export type SignUpResult =
+  | { status: 'authenticated'; user: User }
+  | { status: 'confirmation_required'; email: string };
 
 export interface AuthService {
-  signUp(input: SignUpInput): Promise<User>;
+  signUp(input: SignUpInput): Promise<SignUpResult>;
+  verifyEmailOtp(input: VerifyEmailOtpInput): Promise<User>;
+  resendEmailOtp(email: string): Promise<void>;
   signIn(input: SignInInput): Promise<User>;
   signOut(): Promise<void>;
   getCurrentUser(): Promise<User | null>;
@@ -47,6 +54,10 @@ function assertConfigured(): void {
   }
 }
 
+function isAuthUserConfirmed(authUser: { email_confirmed_at?: string | null; confirmed_at?: string | null }): boolean {
+  return Boolean(authUser.email_confirmed_at || authUser.confirmed_at);
+}
+
 function mapProfileRowToUser(row: ProfileRow): User {
   return {
     id: row.id,
@@ -70,7 +81,7 @@ async function fetchProfileById(userId: string): Promise<User | null> {
   return mapProfileRowToUser(data);
 }
 
-// Kayıt sonrası trigger'ın oluşturduğu profilin okunması (kısa yeniden deneme korumalı).
+// Kayıt veya doğrulama sonrası trigger'ın oluşturduğu profilin okunması (kısa yeniden deneme korumalı).
 async function fetchProfileWithRetry(userId: string): Promise<User | null> {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const profile = await fetchProfileById(userId);
@@ -120,20 +131,73 @@ export const authService: AuthService = {
       throw mapSupabaseAuthError(error);
     }
 
-    // Confirm email açıksa session null döner — kullanıcıya net bilgi ver.
-    if (!data.session || !data.user) {
-      throw new AuthError(
-        'email',
-        'Hesap oluşturuldu ancak e-posta onayı bekleniyor. Geliştirme için Supabase panelinden Confirm email ayarını kapatabilirsin.',
-      );
+    // Supabase'de Confirm email açıkken aynı e-posta ile tekrar kayıt denenirse
+    // güvenlik gereği identities boş dizi dönebilir.
+    if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+      throw new AuthError('email', 'Bu e-posta ile zaten bir hesap var.');
+    }
+
+    // Confirm email açıksa session null döner (veya email_confirmed_at boştur) → OTP doğrulamasına geç.
+    if (!data.session || !data.user || !isAuthUserConfirmed(data.user)) {
+      return { status: 'confirmation_required', email: cleanEmail };
     }
 
     const profile = await fetchProfileWithRetry(data.user.id);
     if (!profile) {
-      throw new AuthError('form', 'Profil oluşturulamadı. 001_profiles_and_auth.sql migrasyonunun çalıştırıldığını kontrol et.');
+      throw new AuthError(
+        'form',
+        'Profil oluşturulamadı. 001_profiles_and_auth.sql migrasyonunun çalıştırıldığını kontrol et.',
+      );
+    }
+
+    return { status: 'authenticated', user: profile };
+  },
+
+  async verifyEmailOtp({ email, token }) {
+    assertConfigured();
+
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanToken = token.replace(/\s+/g, '');
+
+    const emailErr = validateEmail(cleanEmail);
+    if (emailErr) throw new AuthError('email', emailErr);
+    if (!/^\d{6,8}$/.test(cleanToken)) {
+      throw new AuthError('code', 'E-postana gelen 6 haneli doğrulama kodunu eksiksiz yaz.');
+    }
+
+    const { data, error } = await supabase.auth.verifyOtp({
+      email: cleanEmail,
+      token: cleanToken,
+      type: 'signup',
+    });
+
+    if (error || !data.user || !data.session) {
+      throw mapSupabaseAuthError(error);
+    }
+
+    const profile = await fetchProfileWithRetry(data.user.id);
+    if (!profile) {
+      throw new AuthError('form', 'E-posta doğrulandı ancak profil bilgisi alınamadı. Giriş yapmayı dene.');
     }
 
     return profile;
+  },
+
+  async resendEmailOtp(email) {
+    assertConfigured();
+
+    const cleanEmail = email.trim().toLowerCase();
+    const emailErr = validateEmail(cleanEmail);
+    if (emailErr) throw new AuthError('email', emailErr);
+
+    const { error } = await supabase.auth.resend({
+      type: 'signup',
+      email: cleanEmail,
+    });
+
+    if (error) {
+      throw mapSupabaseAuthError(error);
+    }
   },
 
   async signIn({ email, password }) {
@@ -153,6 +217,16 @@ export const authService: AuthService = {
       throw mapSupabaseAuthError(error);
     }
 
+    // Oturum gelse bile e-posta doğrulanmamışsa içeri alma, oturumu kapat ve doğrulamaya yönlendir.
+    if (!isAuthUserConfirmed(data.user)) {
+      await supabase.auth.signOut();
+      throw new AuthError(
+        'email',
+        'E-posta adresin henüz doğrulanmamış. E-postana gelen 6 haneli kodu gir.',
+        'EMAIL_NOT_CONFIRMED',
+      );
+    }
+
     const profile = await fetchProfileWithRetry(data.user.id);
     if (!profile) {
       throw new AuthError('form', 'Profil bilgisi alınamadı. Tekrar dene.');
@@ -170,23 +244,30 @@ export const authService: AuthService = {
     if (!isSupabaseConfigured) return null;
 
     const { data, error } = await supabase.auth.getSession();
-    if (error || !data.session?.user) return null;
+    const authUser = data.session?.user;
+    if (error || !authUser) return null;
 
-    return fetchProfileById(data.session.user.id);
+    // Doğrulanmamış oturum uygulama içine giremez.
+    if (!isAuthUserConfirmed(authUser)) {
+      return null;
+    }
+
+    return fetchProfileById(authUser.id);
   },
 
   onAuthStateChange(callback) {
     if (!isSupabaseConfigured) return () => {};
 
     const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (!session?.user) {
+      const authUser = session?.user;
+      if (!authUser || !isAuthUserConfirmed(authUser)) {
         callback(null);
         return;
       }
 
       // Supabase önerisi: auth callback içinde doğrudan await etmek yerine
       // profil sorgusunu mikro-görevde çalıştır (deadlock önleme).
-      const userId = session.user.id;
+      const userId = authUser.id;
       setTimeout(() => {
         fetchProfileById(userId)
           .then((profile) => callback(profile))

@@ -1,5 +1,11 @@
 import { create } from 'zustand';
-import { authService, SignInInput, SignUpInput } from '@/services/authService';
+import {
+  authService,
+  SignInInput,
+  SignUpInput,
+  SignUpResult,
+  VerifyEmailOtpInput,
+} from '@/services/authService';
 import { storageService } from '@/services/storageService';
 import { useFeedStore } from '@/store/feedStore';
 import { useFollowStore } from '@/store/followStore';
@@ -9,15 +15,19 @@ import { cleanupLegacyDemoDataOnce } from '@/utils/demoCleanup';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // OTURUM DURUM YÖNETİMİ (Zustand + Supabase SecureStore oturumu)
-// Oturum belirteçleri artık Supabase istemcisi üzerinden şifreli SecureStore'da
-// saklanır. Mevcut bileşenlerin kullandığı store arayüzü birebir korunmuştur.
+// E-posta doğrulaması bekleyen kullanıcıda `user` null kalır; böylece
+// Stack.Protected doğrulanmamış kullanıcıyı asla uygulama içine geçirmez.
 // ─────────────────────────────────────────────────────────────────────────────
 
 type AuthState = {
   user: User | null;
   hydrated: boolean; // kayıtlı Supabase oturumu kontrol edildi mi?
+  pendingVerificationEmail: string | null;
   initialize: () => Promise<void>;
-  signUp: (input: SignUpInput) => Promise<void>;
+  signUp: (input: SignUpInput) => Promise<SignUpResult>;
+  verifyEmailOtp: (input: VerifyEmailOtpInput) => Promise<void>;
+  resendEmailOtp: (email: string) => Promise<void>;
+  setPendingVerificationEmail: (email: string | null) => void;
   signIn: (input: SignInInput) => Promise<void>;
   signOut: () => Promise<void>;
   setUser: (user: User) => void;
@@ -37,13 +47,13 @@ function clearUserScopedCaches(): void {
 export const useAuthStore = create<AuthState>()((set) => ({
   user: null,
   hydrated: false,
+  pendingVerificationEmail: null,
 
   initialize: async () => {
     if (initPromise) return initPromise;
 
     initPromise = (async () => {
       try {
-        // Eski Adım 2–9 demo hesap ve yerel oturum anahtarlarını bir kez temizle.
         await cleanupLegacyDemoDataOnce();
 
         const currentUser = await authService.getCurrentUser();
@@ -51,7 +61,10 @@ export const useAuthStore = create<AuthState>()((set) => ({
 
         if (!unsubscribeAuth) {
           unsubscribeAuth = authService.onAuthStateChange((nextUser) => {
-            set({ user: nextUser });
+            set((state) => ({
+              user: nextUser,
+              pendingVerificationEmail: nextUser ? null : state.pendingVerificationEmail,
+            }));
             if (!nextUser) {
               clearUserScopedCaches();
             }
@@ -66,15 +79,32 @@ export const useAuthStore = create<AuthState>()((set) => ({
   },
 
   signUp: async (input) => {
-    const user = await authService.signUp(input);
+    const result = await authService.signUp(input);
     clearUserScopedCaches();
-    set({ user });
+    if (result.status === 'confirmation_required') {
+      set({ user: null, pendingVerificationEmail: result.email });
+    } else {
+      set({ user: result.user, pendingVerificationEmail: null });
+    }
+    return result;
   },
+
+  verifyEmailOtp: async (input) => {
+    const user = await authService.verifyEmailOtp(input);
+    clearUserScopedCaches();
+    set({ user, pendingVerificationEmail: null });
+  },
+
+  resendEmailOtp: async (email) => {
+    await authService.resendEmailOtp(email);
+  },
+
+  setPendingVerificationEmail: (email) => set({ pendingVerificationEmail: email }),
 
   signIn: async (input) => {
     const user = await authService.signIn(input);
     clearUserScopedCaches();
-    set({ user });
+    set({ user, pendingVerificationEmail: null });
   },
 
   signOut: async () => {
@@ -82,7 +112,7 @@ export const useAuthStore = create<AuthState>()((set) => ({
       await authService.signOut();
     } finally {
       clearUserScopedCaches();
-      set({ user: null });
+      set({ user: null, pendingVerificationEmail: null });
     }
   },
 

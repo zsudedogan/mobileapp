@@ -2,10 +2,21 @@
 // SUPABASE AUTH HATA ÇEVİRİCİ (Türkçe, kullanıcı dostu mesajlar)
 // ─────────────────────────────────────────────────────────────────────────────
 
-export type AuthErrorField = 'email' | 'username' | 'password' | 'form';
+export type AuthErrorField = 'email' | 'username' | 'password' | 'code' | 'form';
+
+export type AuthErrorCode =
+  | 'EMAIL_NOT_CONFIRMED'
+  | 'OTP_EXPIRED'
+  | 'OTP_INVALID'
+  | 'RATE_LIMITED'
+  | 'INVALID_CREDENTIALS';
 
 export class AuthError extends Error {
-  constructor(public field: AuthErrorField, message: string) {
+  constructor(
+    public field: AuthErrorField,
+    message: string,
+    public code?: AuthErrorCode,
+  ) {
     super(message);
     this.name = 'AuthError';
   }
@@ -43,6 +54,43 @@ export function mapSupabaseAuthError(error: unknown): AuthError {
     );
   }
 
+  // OTP süresi dolmuş / geçersiz kod
+  if (
+    code === 'otp_expired' ||
+    msg.includes('token has expired') ||
+    msg.includes('otp has expired') ||
+    msg.includes('expired')
+  ) {
+    return new AuthError(
+      'code',
+      'Doğrulama kodunun süresi dolmuş. Yeni bir kod isteyip tekrar dene.',
+      'OTP_EXPIRED',
+    );
+  }
+
+  if (
+    code === 'otp_disabled' ||
+    msg.includes('invalid token') ||
+    msg.includes('invalid otp') ||
+    msg.includes('token is invalid') ||
+    msg.includes('token not found')
+  ) {
+    return new AuthError(
+      'code',
+      'Kod hatalı. E-postandaki 6 haneli kodu kontrol edip tekrar dene.',
+      'OTP_INVALID',
+    );
+  }
+
+  // E-posta henüz doğrulanmamış
+  if (msg.includes('email not confirmed') || code === 'email_not_confirmed') {
+    return new AuthError(
+      'email',
+      'E-posta adresin henüz doğrulanmamış. E-postana gelen 6 haneli kodu gir.',
+      'EMAIL_NOT_CONFIRMED',
+    );
+  }
+
   // Mevcut e-posta
   if (
     msg.includes('user already registered') ||
@@ -75,15 +123,7 @@ export function mapSupabaseAuthError(error: unknown): AuthError {
     msg.includes('invalid login credentials') ||
     code === 'invalid_credentials'
   ) {
-    return new AuthError('form', 'E-posta veya şifre yanlış.');
-  }
-
-  // E-posta onayı açık bırakıldıysa anlaşılır uyarı
-  if (msg.includes('email not confirmed') || code === 'email_not_confirmed') {
-    return new AuthError(
-      'email',
-      'E-posta adresin henüz onaylanmamış. Gelen kutunu kontrol et (veya geliştirme ortamında Supabase panelinden Confirm email ayarını kapat).',
-    );
+    return new AuthError('form', 'E-posta veya şifre yanlış.', 'INVALID_CREDENTIALS');
   }
 
   // Geçersiz e-posta
@@ -93,12 +133,23 @@ export function mapSupabaseAuthError(error: unknown): AuthError {
 
   // Zayıf / kısa şifre
   if (msg.includes('password') && (msg.includes('least') || msg.includes('weak') || msg.includes('short'))) {
-    return new AuthError('password', 'Şifre en az 6 karakter olmalı.');
+    return new AuthError('password', 'Şifre çok kısa veya zayıf. Daha güçlü bir şifre belirle.');
   }
 
   // Hız sınırı (rate limit)
-  if (err.status === 429 || msg.includes('rate limit') || msg.includes('too many requests')) {
-    return new AuthError('form', 'Çok fazla deneme yapıldı. Lütfen biraz bekleyip tekrar dene.');
+  if (
+    err.status === 429 ||
+    code === 'over_email_send_rate_limit' ||
+    code === 'over_request_rate_limit' ||
+    msg.includes('rate limit') ||
+    msg.includes('too many requests') ||
+    msg.includes('for security purposes, you can only request this after')
+  ) {
+    return new AuthError(
+      'form',
+      'Çok fazla deneme yapıldı. Lütfen biraz bekleyip tekrar dene.',
+      'RATE_LIMITED',
+    );
   }
 
   // Trigger'dan gelen genel veritabanı hatası (ör. yarış durumunda unique çakışma)

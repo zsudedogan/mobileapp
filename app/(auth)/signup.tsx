@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'expo-router';
+import { Link, router } from 'expo-router';
 import { AuthLayout } from '@/components/auth/AuthLayout';
 import { AppText, Button, TextField } from '@/components/ui';
 import { AuthError } from '@/services/authService';
@@ -28,7 +28,15 @@ export default function SignUpScreen() {
 
     setLoading(true);
     try {
-      await signUp({ email, username, password }); // başarılı olunca yönlendirme otomatik olur
+      const result = await signUp({ email, username, password });
+      if (result.status === 'confirmation_required') {
+        setLoading(false);
+        router.push({
+          pathname: '/(auth)/verify-email',
+          params: { email: result.email, from: 'signup' },
+        });
+      }
+      // status === 'authenticated' ise Stack.Protected otomatik (tabs) ekranına geçirir.
     } catch (e) {
       setErrors(e instanceof AuthError ? { [e.field]: e.message } : { form: 'Bir sorun oluştu. Tekrar dene.' });
       setLoading(false);

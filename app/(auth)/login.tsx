@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'expo-router';
+import { Link, router } from 'expo-router';
 import { AuthLayout } from '@/components/auth/AuthLayout';
 import { AppText, Button, TextField } from '@/components/ui';
 import { AuthError } from '@/services/authService';
@@ -13,6 +13,7 @@ type Errors = { email?: string; password?: string; form?: string };
 // kullanıcı adından e-posta çözen herkese açık bir uç nokta açılmaz (PII koruması).
 export default function LoginScreen() {
   const signIn = useAuthStore((s) => s.signIn);
+  const setPendingVerificationEmail = useAuthStore((s) => s.setPendingVerificationEmail);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState<Errors>({});
@@ -30,8 +31,17 @@ export default function LoginScreen() {
     try {
       await signIn({ email, password }); // başarılı olunca yönlendirme otomatik olur
     } catch (e) {
-      setErrors(e instanceof AuthError ? { [e.field]: e.message } : { form: 'Bir sorun oluştu. Tekrar dene.' });
       setLoading(false);
+      if (e instanceof AuthError && e.code === 'EMAIL_NOT_CONFIRMED') {
+        const cleanEmail = email.trim().toLowerCase();
+        setPendingVerificationEmail(cleanEmail);
+        router.push({
+          pathname: '/(auth)/verify-email',
+          params: { email: cleanEmail, from: 'login' },
+        });
+        return;
+      }
+      setErrors(e instanceof AuthError ? { [e.field]: e.message } : { form: 'Bir sorun oluştu. Tekrar dene.' });
     }
   }
 
