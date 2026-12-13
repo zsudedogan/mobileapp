@@ -15,8 +15,11 @@ const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY?.trim() ?? '';
 export const isSupabaseConfigured =
   Boolean(supabaseUrl) &&
   Boolean(supabaseAnonKey) &&
+  /^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/i.test(supabaseUrl) &&
   !supabaseUrl.includes('PROJE-REF') &&
-  !supabaseAnonKey.includes('BURAYA_');
+  !supabaseUrl.includes('SENIN-') &&
+  !supabaseAnonKey.includes('BURAYA_') &&
+  !supabaseAnonKey.includes('SENIN_');
 
 // .env henüz doldurulmamışsa istemci oluşturma aşamasında uygulamanın anında
 // çökmemesi için zararsız yer tutucu URL kullanılır; servis çağrıları

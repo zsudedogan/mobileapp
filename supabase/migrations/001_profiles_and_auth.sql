@@ -65,13 +65,17 @@ begin
       using errcode = '22023';
   end if;
 
-  v_display_name := btrim(coalesce(new.raw_user_meta_data->>'display_name', v_username));
+  v_display_name := coalesce(
+    nullif(btrim(new.raw_user_meta_data->>'display_name'), ''),
+    v_username
+  );
   if char_length(v_display_name) < 1 or char_length(v_display_name) > 40 then
     v_display_name := v_username;
   end if;
 
   insert into public.profiles (id, username, display_name, is_private)
-  values (new.id, v_username, v_display_name, false);
+  values (new.id, v_username, v_display_name, false)
+  on conflict (id) do nothing;
 
   return new;
 end;

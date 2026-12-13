@@ -5,6 +5,46 @@
 -- Supabase Panel > SQL Editor içine yapıştırıp "Run" ile çalıştır.
 -- =============================================================================
 
+-- 0) Kayıt tetikleyicisini (handle_new_user) kesin non-null display_name ile güncelle
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_username text;
+  v_display_name text;
+begin
+  v_username := lower(btrim(coalesce(new.raw_user_meta_data->>'username', '')));
+
+  if v_username !~ '^[a-z0-9._]{3,20}$' then
+    raise exception 'INVALID_USERNAME: Kullanici adi 3-20 karakter olmali; yalnizca kucuk harf, rakam, nokta ve alt cizgi kullanilabilir.'
+      using errcode = '22023';
+  end if;
+
+  v_display_name := coalesce(
+    nullif(btrim(new.raw_user_meta_data->>'display_name'), ''),
+    v_username
+  );
+  if char_length(v_display_name) < 1 or char_length(v_display_name) > 40 then
+    v_display_name := v_username;
+  end if;
+
+  insert into public.profiles (id, username, display_name, is_private)
+  values (new.id, v_username, v_display_name, false)
+  on conflict (id) do nothing;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row
+  execute function public.handle_new_user();
+
 -- 1) Türkçe karakter duyarsız arama için unaccent eklentisi ve katlama fonksiyonu
 create extension if not exists unaccent;
 

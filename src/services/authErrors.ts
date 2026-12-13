@@ -35,6 +35,14 @@ export function mapSupabaseAuthError(error: unknown): AuthError {
     return new AuthError('form', 'İnternet bağlantısı kurulamadı. Bağlantını kontrol edip tekrar dene.');
   }
 
+  // Geçersiz API anahtarı / yanlış .env
+  if (msg.includes('invalid api key') || msg.includes('no api key found')) {
+    return new AuthError(
+      'form',
+      'Supabase API anahtarı geçersiz. ~/fashion-app/.env dosyasındaki EXPO_PUBLIC_SUPABASE_URL ve EXPO_PUBLIC_SUPABASE_ANON_KEY değerlerini kontrol edip npx expo start --tunnel -c ile yeniden başlat.',
+    );
+  }
+
   // Mevcut e-posta
   if (
     msg.includes('user already registered') ||
