@@ -14,8 +14,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { StoryCreator } from '@/components/story';
-import { AppText, Button } from '@/components/ui';
+import { AppText, Button, PlannedSection } from '@/components/ui';
 import { postService } from '@/services/postService';
 import { useAuthStore } from '@/store/authStore';
 import {
@@ -24,7 +23,6 @@ import {
   MAX_QUESTION_LENGTH,
   useCreatePostStore,
 } from '@/store/createPostStore';
-import { useCreateStoryStore } from '@/store/createStoryStore';
 import { useFeedStore } from '@/store/feedStore';
 import { colors, fonts, radius, spacing } from '@/theme';
 import { getPostTypeConfig, POST_TYPE_CONFIGS } from '@/utils/postType';
@@ -54,12 +52,6 @@ export default function CreateScreen() {
   const setQuestion = useCreatePostStore((s) => s.setQuestion);
   const resetDraft = useCreatePostStore((s) => s.resetDraft);
 
-  const storyImageUri = useCreateStoryStore((s) => s.imageUri);
-  const storyOverlayText = useCreateStoryStore((s) => s.overlayText);
-  const storyIncludePoll = useCreateStoryStore((s) => s.includePoll);
-  const storyPollQuestion = useCreateStoryStore((s) => s.pollQuestion);
-  const resetStoryDraft = useCreateStoryStore((s) => s.resetStoryDraft);
-
   const [errors, setErrors] = useState<FormErrors>({});
   const [submitting, setSubmitting] = useState(false);
   const [captionFocused, setCaptionFocused] = useState(false);
@@ -68,8 +60,7 @@ export default function CreateScreen() {
   const typeConfig = getPostTypeConfig(type);
   const remainingSlots = MAX_POST_IMAGES - imageUris.length;
   const hasPostDraft = imageUris.length > 0 || caption.trim().length > 0 || question.trim().length > 0 || type !== 'daily_outfit';
-  const hasStoryDraft = Boolean(storyImageUri) || storyOverlayText.trim().length > 0 || storyIncludePoll || storyPollQuestion.trim().length > 0;
-  const hasDraft = mode === 'post' ? hasPostDraft : hasStoryDraft;
+  const hasDraft = mode === 'post' && hasPostDraft;
 
   function clearError(field: keyof FormErrors) {
     if (errors[field] || errors.form) {
@@ -150,12 +141,8 @@ export default function CreateScreen() {
           text: 'Temizle',
           style: 'destructive',
           onPress: () => {
-            if (mode === 'post') {
-              resetDraft();
-              setErrors({});
-            } else {
-              resetStoryDraft();
-            }
+            resetDraft();
+            setErrors({});
           },
         },
       ],
@@ -265,7 +252,12 @@ export default function CreateScreen() {
           </View>
 
           {mode === 'story' ? (
-            <StoryCreator />
+            <PlannedSection
+              icon="aperture-outline"
+              title="Story’ler yeni altyapıya taşınıyor"
+              description="24 saatlik story paylaşımı ve kombin anketleri gerçek bulut depolama ve gizlilik kurallarıyla birlikte yeniden bağlanıyor."
+              step={11}
+            />
           ) : (
             <View style={styles.formStack}>
               {/* 1. Gönderi türü seçimi */}
