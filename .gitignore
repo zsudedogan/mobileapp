@@ -40,3 +40,8 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# local seed media & secrets (never commit personal photos or service_role keys)
+scripts/seed/.env*
+scripts/seed/images/*
+!scripts/seed/images/README.md
