@@ -7,6 +7,7 @@ import { colors, fonts, radius, spacing } from '@/theme';
 export type MasonryItem = {
   id: string;
   imageUrl: string;
+  cacheKey?: string;
   aspectRatio: number;
   title?: string;
   badge?: string;
@@ -63,7 +64,7 @@ export function MasonryGrid<T extends MasonryItem>({
           >
             <View style={[styles.imageWrap, { aspectRatio: safeRatio }]}>
               <Image
-                source={{ uri: item.imageUrl }}
+                source={{ uri: item.imageUrl, cacheKey: item.cacheKey }}
                 style={styles.image}
                 contentFit="cover"
                 transition={200}

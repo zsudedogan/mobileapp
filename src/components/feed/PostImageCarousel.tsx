@@ -14,12 +14,14 @@ import { colors, fonts, radius, spacing } from '@/theme';
 
 type Props = {
   imageUrls: string[];
+  imagePaths?: string[];
   onPress?: () => void;
 };
 
 // Gönderi fotoğrafları için tutarlı 4:5 (cover) görüntüleyici.
 // Birden fazla fotoğraf varsa yatay sayfalama, nokta göstergesi ve küçük sayaç gösterir.
-export function PostImageCarousel({ imageUrls, onPress }: Props) {
+// Kısa ömürlü imzalı URL'ler yenilense bile expo-image önbelleği sabit Storage yolunu (cacheKey) kullanır.
+export function PostImageCarousel({ imageUrls, imagePaths, onPress }: Props) {
   const [width, setWidth] = useState(0);
   const [activeIndex, setActiveIndex] = useState(0);
 
@@ -29,7 +31,7 @@ export function PostImageCarousel({ imageUrls, onPress }: Props) {
     const singleImage = (
       <View style={styles.singleWrapper}>
         <Image
-          source={{ uri: imageUrls[0] }}
+          source={{ uri: imageUrls[0], cacheKey: imagePaths?.[0] }}
           style={styles.fill}
           contentFit="cover"
           transition={220}
@@ -76,14 +78,14 @@ export function PostImageCarousel({ imageUrls, onPress }: Props) {
             pagingEnabled
             bounces={false}
             showsHorizontalScrollIndicator={false}
-            keyExtractor={(uri, index) => `${uri}_${index}`}
+            keyExtractor={(uri, index) => imagePaths?.[index] ?? `${uri}_${index}`}
             onScroll={handleScroll}
             scrollEventThrottle={16}
             getItemLayout={(_, index) => ({ length: width, offset: width * index, index })}
-            renderItem={({ item }) => {
+            renderItem={({ item, index }) => {
               const slide = (
                 <Image
-                  source={{ uri: item }}
+                  source={{ uri: item, cacheKey: imagePaths?.[index] }}
                   style={{ width, height }}
                   contentFit="cover"
                   transition={200}

@@ -44,7 +44,7 @@ export function PostGrid({
           >
             {uri ? (
               <Image
-                source={{ uri }}
+                source={{ uri, cacheKey: post.imagePaths?.[0] }}
                 style={styles.image}
                 contentFit="cover"
                 transition={180}

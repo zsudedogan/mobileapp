@@ -1,5 +1,7 @@
 import { create } from 'zustand';
 import { authService, SignInInput, SignUpInput } from '@/services/authService';
+import { storageService } from '@/services/storageService';
+import { useFeedStore } from '@/store/feedStore';
 import { useFollowStore } from '@/store/followStore';
 import type { User } from '@/types/models';
 import { cleanupLegacyDemoDataOnce } from '@/utils/demoCleanup';
@@ -24,6 +26,12 @@ type AuthState = {
 let unsubscribeAuth: (() => void) | null = null;
 let initPromise: Promise<void> | null = null;
 
+function clearUserScopedCaches(): void {
+  useFollowStore.getState().reset();
+  useFeedStore.getState().reset();
+  storageService.clearSignedUrlCache();
+}
+
 export const useAuthStore = create<AuthState>()((set) => ({
   user: null,
   hydrated: false,
@@ -43,7 +51,7 @@ export const useAuthStore = create<AuthState>()((set) => ({
           unsubscribeAuth = authService.onAuthStateChange((nextUser) => {
             set({ user: nextUser });
             if (!nextUser) {
-              useFollowStore.getState().reset();
+              clearUserScopedCaches();
             }
           });
         }
@@ -57,13 +65,13 @@ export const useAuthStore = create<AuthState>()((set) => ({
 
   signUp: async (input) => {
     const user = await authService.signUp(input);
-    useFollowStore.getState().reset();
+    clearUserScopedCaches();
     set({ user });
   },
 
   signIn: async (input) => {
     const user = await authService.signIn(input);
-    useFollowStore.getState().reset();
+    clearUserScopedCaches();
     set({ user });
   },
 
@@ -71,7 +79,7 @@ export const useAuthStore = create<AuthState>()((set) => ({
     try {
       await authService.signOut();
     } finally {
-      useFollowStore.getState().reset();
+      clearUserScopedCaches();
       set({ user: null });
     }
   },

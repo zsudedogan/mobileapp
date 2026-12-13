@@ -66,6 +66,7 @@ export default function ExploreScreen() {
   const [exploreItems, setExploreItems] = useState<ExplorePostItem[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loadingPosts, setLoadingPosts] = useState(true);
+  const [postsError, setPostsError] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -123,6 +124,7 @@ export default function ExploreScreen() {
     async (typeFilter: PostType | 'all', opts?: { silent?: boolean }) => {
       if (!viewerId) return;
       if (!opts?.silent) setLoadingPosts(true);
+      setPostsError(null);
       try {
         const page = await postService.getExplorePosts(viewerId, {
           type: typeFilter === 'all' ? undefined : typeFilter,
@@ -131,6 +133,12 @@ export default function ExploreScreen() {
         });
         setExploreItems(page.items);
         setNextCursor(page.nextCursor);
+      } catch (err) {
+        setPostsError(
+          err instanceof Error && err.message
+            ? err.message
+            : 'Keşif gönderileri yüklenirken bir sorun oluştu.',
+        );
       } finally {
         setLoadingPosts(false);
       }
@@ -166,6 +174,8 @@ export default function ExploreScreen() {
         return [...prev, ...appended];
       });
       setNextCursor(page.nextCursor);
+    } catch {
+      // Sessizce dur; kullanıcı tekrar kaydırarak veya butonla yeniden deneyebilir.
     } finally {
       loadingMoreRef.current = false;
       setLoadingMore(false);
@@ -200,6 +210,7 @@ export default function ExploreScreen() {
         id: entry.post.id,
         postId: entry.post.id,
         imageUrl: entry.post.imageUrls[0],
+        cacheKey: entry.post.imagePaths?.[0],
         aspectRatio: entry.aspectRatio,
         badge: getPostTypeLabel(entry.post.type),
       })),
@@ -323,7 +334,6 @@ export default function ExploreScreen() {
           <View style={styles.discoverSection}>
             <View style={styles.discoverHeader}>
               <AppText variant="heading">Kombin keşfi</AppText>
-              <AppText variant="caption" muted>Demo içerik</AppText>
             </View>
 
             <ScrollView
@@ -366,6 +376,20 @@ export default function ExploreScreen() {
                   <View style={[styles.skeletonTile, { aspectRatio: 0.94 }]} />
                   <View style={[styles.skeletonTile, { aspectRatio: 0.7 }]} />
                 </View>
+              </View>
+            ) : postsError ? (
+              <View style={styles.stateBox}>
+                <Ionicons name="alert-circle-outline" size={26} color={colors.brown} />
+                <AppText variant="heading">Kombinler yüklenemedi</AppText>
+                <AppText variant="caption" muted style={{ textAlign: 'center' }}>
+                  {postsError}
+                </AppText>
+                <Pressable
+                  onPress={() => fetchFirstPage(selectedType)}
+                  style={({ pressed }) => [styles.loadMoreBtn, pressed && { opacity: 0.75 }]}
+                >
+                  <AppText variant="caption" style={styles.loadMoreText}>Tekrar dene</AppText>
+                </Pressable>
               </View>
             ) : masonryItems.length === 0 ? (
               <View style={styles.stateBox}>

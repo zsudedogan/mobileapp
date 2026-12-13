@@ -67,7 +67,11 @@ export function PostCard({ post, onPress, onToggleLike, onPressComment }: Props)
       </View>
 
       {/* Büyük kombin görselleri (tek veya çoklu yatay kaydırma) */}
-      <PostImageCarousel imageUrls={post.imageUrls} onPress={onPress} />
+      <PostImageCarousel
+        imageUrls={post.imageUrls}
+        imagePaths={post.imagePaths}
+        onPress={onPress}
+      />
 
       {/* Beğeni ve yorum aksiyonları */}
       <View style={styles.actions}>

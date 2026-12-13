@@ -1,26 +1,21 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { MOCK_COMMENTS, MOCK_POSTS } from '@/data/mock';
-import { storageService } from '@/services/storageService';
-import { userService } from '@/services/userService';
+import { isSupabaseConfigured, supabase } from '@/lib/supabase';
+import { getAvatarPublicUrl, storageService } from '@/services/storageService';
 import type {
   CommentWithAuthor,
   ExplorePostItem,
   ExplorePostsPage,
   FeedPost,
-  Post,
   PostType,
   User,
 } from '@/types/models';
 import { isQuestionRequiredForType } from '@/utils/postType';
-import { canViewPosts } from '@/utils/visibility';
 
 // ─────────────────────────────────────────────────────────────────────────────
-// DEMO GÖNDERİ SERVİSİ: Ekranlar ve store yalnızca bu servisi çağırır.
-// Kullanıcının paylaştığı gönderiler AsyncStorage'da saklanır, mock gönderiler
-// değiştirilmeden birleştirilip tarihe göre sıralanır.
-// Backend (ör. Supabase) gelince yalnızca bu dosya değişecek.
+// GERÇEK GÖNDERİ, YORUM VE BEĞENİ SERVİSİ (Supabase + Özel post-images Bucket)
+// Tüm erişim kuralları veritabanında RLS + can_view_user_content() ile zorlanır.
+// Feed ve Explore tek sorguluk RPC'ler ve keyset (created_at, id) cursor
+// sayfalamasıyla çalışır (N+1 sorgu yok).
 // ─────────────────────────────────────────────────────────────────────────────
-const USER_POSTS_KEY = 'mock:user_posts:v1';
 
 export type AddCommentInput = {
   postId: string;
@@ -37,14 +32,64 @@ export type CreatePostInput = {
   question?: string;
 };
 
+export type FeedPostsOptions = {
+  cursor?: string | null;
+  limit?: number;
+};
+
+export type FeedPostsPage = {
+  items: FeedPost[];
+  nextCursor: string | null;
+};
+
 export type ExplorePostsOptions = {
   type?: PostType;
   cursor?: string | null;
   limit?: number;
 };
 
+type RpcPostRow = {
+  id: string;
+  author_id: string;
+  type: PostType;
+  caption: string;
+  question: string | null;
+  created_at: string;
+  author_username: string;
+  author_display_name: string;
+  author_avatar_path: string | null;
+  author_bio: string | null;
+  author_is_private: boolean;
+  author_joined_at: string;
+  image_paths: string[] | null;
+  like_count: number;
+  comment_count: number;
+  liked_by_me: boolean;
+};
+
+type CommentAuthorRow = {
+  id: string;
+  username: string;
+  display_name: string;
+  bio: string | null;
+  avatar_path: string | null;
+  is_private: boolean;
+  joined_at: string;
+};
+
+type CommentRow = {
+  id: string;
+  post_id: string;
+  author_id: string;
+  body: string;
+  is_suggestion: boolean;
+  created_at: string;
+  author: CommentAuthorRow | null;
+};
+
 export interface PostService {
   getFeed(viewerId: string): Promise<FeedPost[]>;
+  getFeedPage(viewerId: string, options?: FeedPostsOptions): Promise<FeedPostsPage>;
   getExplorePosts(viewerId: string, options?: ExplorePostsOptions): Promise<ExplorePostsPage>;
   getPost(id: string, viewerId?: string): Promise<FeedPost | null>;
   getPostsByAuthor(authorId: string, viewerId?: string): Promise<FeedPost[]>;
@@ -54,186 +99,226 @@ export interface PostService {
   addComment(input: AddCommentInput): Promise<CommentWithAuthor>;
 }
 
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const EXPLORE_ASPECT_RATIOS = [0.72, 0.94, 0.68, 1.0, 0.78, 0.86];
 
-async function loadUserPosts(): Promise<Post[]> {
-  try {
-    const raw = await AsyncStorage.getItem(USER_POSTS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as Post[]) : [];
-  } catch {
-    return [];
+function stableHash(input: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
   }
+  return hash >>> 0;
 }
 
-async function saveUserPosts(posts: Post[]): Promise<void> {
-  await AsyncStorage.setItem(USER_POSTS_KEY, JSON.stringify(posts));
-}
-
-async function loadAllPosts(): Promise<Post[]> {
-  const userPosts = await loadUserPosts();
-  return [...userPosts, ...MOCK_POSTS].sort(
-    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-  );
-}
-
-function buildCommentCounts(): Record<string, number> {
-  const counts: Record<string, number> = {};
-  for (const c of MOCK_COMMENTS) {
-    counts[c.postId] = (counts[c.postId] ?? 0) + 1;
+// React Native'de crypto.randomUUID her zaman bulunmayabildiği için standart RFC 4122 v4 UUID üretici.
+function generateUuidV4(): string {
+  const bytes = new Uint8Array(16);
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 16; i += 1) bytes[i] = Math.floor(Math.random() * 256);
   }
-  return counts;
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function encodeCursor(createdAt: string, id: string): string {
+  return `${createdAt}|${id}`;
+}
+
+function decodeCursor(cursor: string | null | undefined): { createdAt: string | null; id: string | null } {
+  if (!cursor) return { createdAt: null, id: null };
+  const sep = cursor.indexOf('|');
+  if (sep < 1) return { createdAt: null, id: null };
+  return {
+    createdAt: cursor.slice(0, sep),
+    id: cursor.slice(sep + 1),
+  };
+}
+
+function mapNetworkError(error: { message?: string } | null, fallback: string): Error {
+  const msg = (error?.message ?? '').toLowerCase();
+  if (msg.includes('network') || msg.includes('fetch') || msg.includes('timeout')) {
+    return new Error('İnternet bağlantısı kurulamadı. Bağlantını kontrol edip tekrar dene.');
+  }
+  return new Error(fallback);
+}
+
+async function hydrateRpcRows(rows: RpcPostRow[]): Promise<FeedPost[]> {
+  if (rows.length === 0) return [];
+
+  const allPaths: string[] = [];
+  for (const row of rows) {
+    if (Array.isArray(row.image_paths)) {
+      for (const p of row.image_paths) {
+        if (p) allPaths.push(p);
+      }
+    }
+  }
+
+  // Tüm özel bucket fotoğraf yolları tek toplu çağrıyla imzalı URL'ye çevrilir (bellek önbellekli).
+  const signedMap = await storageService.getSignedPostImageUrls(allPaths);
+
+  return rows.map((row) => {
+    const rawPaths = Array.isArray(row.image_paths) ? row.image_paths.filter(Boolean) : [];
+    const imagePaths: string[] = [];
+    const imageUrls: string[] = [];
+
+    for (const p of rawPaths) {
+      const signed = signedMap[p];
+      if (signed) {
+        imagePaths.push(p);
+        imageUrls.push(signed);
+      }
+    }
+
+    return {
+      id: row.id,
+      authorId: row.author_id,
+      type: row.type,
+      imageUrls,
+      imagePaths,
+      caption: row.caption ?? '',
+      question: row.question ?? undefined,
+      likeCount: Number(row.like_count ?? 0),
+      commentCount: Number(row.comment_count ?? 0),
+      likedByMe: Boolean(row.liked_by_me),
+      createdAt: row.created_at,
+      author: {
+        id: row.author_id,
+        username: row.author_username,
+        displayName: row.author_display_name,
+        avatarUrl: getAvatarPublicUrl(row.author_avatar_path),
+        bio: row.author_bio ?? undefined,
+        isPrivate: Boolean(row.author_is_private),
+        joinedAt: row.author_joined_at,
+      },
+    };
+  });
+}
+
+function mapCommentRow(row: CommentRow): CommentWithAuthor | null {
+  if (!row.author) return null;
+  return {
+    id: row.id,
+    postId: row.post_id,
+    authorId: row.author_id,
+    text: row.body,
+    isSuggestion: Boolean(row.is_suggestion),
+    createdAt: row.created_at,
+    author: {
+      id: row.author.id,
+      username: row.author.username,
+      displayName: row.author.display_name,
+      bio: row.author.bio ?? undefined,
+      avatarUrl: getAvatarPublicUrl(row.author.avatar_path),
+      isPrivate: Boolean(row.author.is_private),
+      joinedAt: row.author.joined_at,
+    },
+  };
 }
 
 export const postService: PostService = {
-  async getFeed(viewerId) {
-    await wait(180);
-    const [allPosts, follows] = await Promise.all([
-      loadAllPosts(),
-      userService.getFollowsForViewer(viewerId),
-    ]);
+  async getFeedPage(_viewerId, options) {
+    if (!isSupabaseConfigured) return { items: [], nextCursor: null };
 
-    const acceptedFollowingIds = new Set(
-      follows.filter((f) => f.followerId === viewerId && f.status === 'accepted').map((f) => f.followingId),
-    );
+    const limit = Math.max(1, Math.min(options?.limit ?? 15, 40));
+    const { createdAt, id } = decodeCursor(options?.cursor);
 
-    const authorIds = allPosts.map((p) => p.authorId);
-    const authorsMap = await userService.getUsersByIds(authorIds);
-    const commentCounts = buildCommentCounts();
-
-    const feed: FeedPost[] = [];
-    for (const post of allPosts) {
-      const owner = authorsMap[post.authorId];
-      if (!owner) continue;
-
-      const isOwnOrFollowed = post.authorId === viewerId || acceptedFollowingIds.has(post.authorId);
-      if (!isOwnOrFollowed) continue;
-      if (!canViewPosts({ id: viewerId }, owner, follows)) continue;
-
-      feed.push({
-        ...post,
-        author: owner,
-        likedByMe: false,
-        commentCount: commentCounts[post.id] ?? 0,
-      });
-    }
-
-    return feed;
-  },
-
-  async getExplorePosts(viewerId, options) {
-    await wait(200);
-    const limit = Math.max(1, options?.limit ?? 6);
-    const startOffset = options?.cursor ? Math.max(0, Number.parseInt(options.cursor, 10) || 0) : 0;
-
-    const [allPosts, follows] = await Promise.all([
-      loadAllPosts(),
-      userService.getFollowsForViewer(viewerId),
-    ]);
-
-    const authorIds = allPosts.map((p) => p.authorId);
-    const authorsMap = await userService.getUsersByIds(authorIds);
-    const commentCounts = buildCommentCounts();
-
-    const stableHash = (input: string) => {
-      let hash = 2166136261;
-      for (let i = 0; i < input.length; i += 1) {
-        hash ^= input.charCodeAt(i);
-        hash = Math.imul(hash, 16777619);
-      }
-      return hash >>> 0;
-    };
-
-    const EXPLORE_ASPECT_RATIOS = [0.72, 0.94, 0.68, 1.0, 0.78, 0.86];
-
-    const eligible: FeedPost[] = [];
-    for (const post of allPosts) {
-      if (post.authorId === viewerId) continue; // kendi gönderilerin Explore'da gösterilmez
-      if (options?.type && post.type !== options.type) continue;
-      if (!post.imageUrls.length) continue;
-
-      const owner = authorsMap[post.authorId];
-      if (!owner) continue;
-      if (!canViewPosts({ id: viewerId }, owner, follows)) continue;
-
-      eligible.push({
-        ...post,
-        author: owner,
-        likedByMe: false,
-        commentCount: commentCounts[post.id] ?? 0,
-      });
-    }
-
-    // Tarih kovası + deterministik karma: tarihe göre karıştırılmış ama her açılışta kararlı sıra.
-    const ordered = eligible.sort((a, b) => {
-      const bucketA = Math.floor(new Date(a.createdAt).getTime() / (3 * 24 * 60 * 60 * 1000));
-      const bucketB = Math.floor(new Date(b.createdAt).getTime() / (3 * 24 * 60 * 60 * 1000));
-      if (bucketA !== bucketB) return bucketB - bucketA;
-      return stableHash(a.id) - stableHash(b.id);
+    const { data, error } = await supabase.rpc('get_feed_posts', {
+      cursor_created_at: createdAt,
+      cursor_id: id,
+      page_limit: limit + 1, // Bir sonraki sayfa var mı anlamak için +1 çekilir.
     });
 
-    const slice = ordered.slice(startOffset, startOffset + limit);
-    const items: ExplorePostItem[] = slice.map((post) => ({
-      post,
-      aspectRatio: EXPLORE_ASPECT_RATIOS[stableHash(post.id) % EXPLORE_ASPECT_RATIOS.length],
-    }));
+    if (error) {
+      throw mapNetworkError(error, 'Akış yüklenirken bir sorun oluştu.');
+    }
 
-    const nextOffset = startOffset + slice.length;
+    const rows = Array.isArray(data) ? (data as RpcPostRow[]) : [];
+    const hasMore = rows.length > limit;
+    const pageRows = hasMore ? rows.slice(0, limit) : rows;
+    const items = await hydrateRpcRows(pageRows);
+    const last = pageRows[pageRows.length - 1];
+
     return {
       items,
-      nextCursor: nextOffset < ordered.length ? String(nextOffset) : null,
-      total: ordered.length,
+      nextCursor: hasMore && last ? encodeCursor(last.created_at, last.id) : null,
     };
   },
 
-  async getPost(id, viewerId) {
-    await wait(100);
-    const allPosts = await loadAllPosts();
-    const post = allPosts.find((p) => p.id === id);
-    if (!post) return null;
-
-    const owner = await userService.getUserById(post.authorId);
-    if (!owner) return null;
-
-    if (viewerId) {
-      const follows = await userService.getFollowsForViewer(viewerId);
-      if (!canViewPosts({ id: viewerId }, owner, follows)) return null;
-    }
-
-    const commentCounts = buildCommentCounts();
-    return {
-      ...post,
-      author: owner,
-      likedByMe: false,
-      commentCount: commentCounts[post.id] ?? 0,
-    };
+  async getFeed(viewerId) {
+    const page = await this.getFeedPage(viewerId, { limit: 20 });
+    return page.items;
   },
 
-  async getPostsByAuthor(authorId, viewerId) {
-    await wait(100);
-    const owner = await userService.getUserById(authorId);
-    if (!owner) return [];
+  async getExplorePosts(_viewerId, options) {
+    if (!isSupabaseConfigured) return { items: [], nextCursor: null, total: 0 };
 
-    const follows = viewerId ? await userService.getFollowsForViewer(viewerId) : [];
-    if (!canViewPosts(viewerId ? { id: viewerId } : null, owner, follows)) {
-      return [];
+    const limit = Math.max(1, Math.min(options?.limit ?? 12, 40));
+    const { createdAt, id } = decodeCursor(options?.cursor);
+
+    const { data, error } = await supabase.rpc('get_explore_posts', {
+      filter_type: options?.type ?? null,
+      cursor_created_at: createdAt,
+      cursor_id: id,
+      page_limit: limit + 1,
+    });
+
+    if (error) {
+      throw mapNetworkError(error, 'Keşif gönderileri yüklenemedi.');
     }
 
-    const allPosts = await loadAllPosts();
-    const commentCounts = buildCommentCounts();
+    const rows = Array.isArray(data) ? (data as RpcPostRow[]) : [];
+    const hasMore = rows.length > limit;
+    const pageRows = hasMore ? rows.slice(0, limit) : rows;
+    const hydrated = await hydrateRpcRows(pageRows);
+    const last = pageRows[pageRows.length - 1];
 
-    return allPosts
-      .filter((p) => p.authorId === authorId)
+    const items: ExplorePostItem[] = hydrated
+      .filter((p) => p.imageUrls.length > 0)
       .map((post) => ({
-        ...post,
-        author: owner,
-        likedByMe: false,
-        commentCount: commentCounts[post.id] ?? 0,
+        post,
+        aspectRatio: EXPLORE_ASPECT_RATIOS[stableHash(post.id) % EXPLORE_ASPECT_RATIOS.length],
       }));
+
+    return {
+      items,
+      nextCursor: hasMore && last ? encodeCursor(last.created_at, last.id) : null,
+      total: items.length,
+    };
+  },
+
+  async getPost(id) {
+    if (!isSupabaseConfigured || !id) return null;
+
+    const { data, error } = await supabase.rpc('get_post_detail', {
+      target_post_id: id,
+    });
+
+    if (error || !Array.isArray(data) || data.length === 0) return null;
+    const hydrated = await hydrateRpcRows([data[0] as RpcPostRow]);
+    return hydrated[0] ?? null;
+  },
+
+  async getPostsByAuthor(authorId) {
+    if (!isSupabaseConfigured || !authorId) return [];
+
+    const { data, error } = await supabase.rpc('get_user_posts', {
+      target_user_id: authorId,
+      page_limit: 60,
+    });
+
+    if (error || !Array.isArray(data)) return [];
+    return hydrateRpcRows(data as RpcPostRow[]);
   },
 
   async createPost({ author, type, imageUris, caption, question }) {
+    if (!isSupabaseConfigured) {
+      throw new Error('Supabase ayarları eksik.');
+    }
     if (!imageUris.length) {
       throw new Error('En az bir fotoğraf eklemelisin.');
     }
@@ -254,71 +339,161 @@ export const postService: PostService = {
       throw new Error('Bu gönderi türünde soru yazman gerekiyor.');
     }
 
-    // Önce tüm görseller kalıcı klasöre kopyalanır; biri başarısız olursa gönderi oluşturulmaz.
-    const savedImageUrls: string[] = [];
-    for (const uri of imageUris) {
-      const persisted = await storageService.saveImage(uri);
-      savedImageUrls.push(persisted);
+    const postId = generateUuidV4();
+    let uploadedPaths: string[] = [];
+    let postInserted = false;
+
+    try {
+      // 1) Önce tüm fotoğrafları özel `post-images` bucket'ına yükle ({authorId}/{postId}/{n}.jpg)
+      uploadedPaths = await storageService.uploadPostImages(author.id, postId, imageUris);
+
+      // 2) Gönderi kaydını oluştur
+      const { data: postRow, error: postError } = await supabase
+        .from('posts')
+        .insert({
+          id: postId,
+          author_id: author.id,
+          type,
+          caption: cleanedCaption,
+          question: cleanedQuestion || null,
+        })
+        .select('id, created_at')
+        .single<{ id: string; created_at: string }>();
+
+      if (postError || !postRow) {
+        throw mapNetworkError(postError, 'Gönderi kaydedilemedi. Lütfen tekrar dene.');
+      }
+      postInserted = true;
+
+      // 3) Fotoğraf yollarını post_images tablosuna kaydet
+      const imageRows = uploadedPaths.map((path, position) => ({
+        post_id: postId,
+        path,
+        position,
+      }));
+      const { error: imagesError } = await supabase.from('post_images').insert(imageRows);
+      if (imagesError) {
+        throw mapNetworkError(imagesError, 'Gönderi fotoğrafları kaydedilemedi. Lütfen tekrar dene.');
+      }
+
+      // 4) Yeni yüklenen fotoğraflar için imzalı URL'leri al ve FeedPost döndür
+      const signedMap = await storageService.getSignedPostImageUrls(uploadedPaths);
+      const imageUrls = uploadedPaths.map((p) => signedMap[p]).filter(Boolean);
+
+      return {
+        id: postRow.id,
+        authorId: author.id,
+        author,
+        type,
+        imageUrls,
+        imagePaths: uploadedPaths,
+        caption: cleanedCaption,
+        question: cleanedQuestion || undefined,
+        likeCount: 0,
+        commentCount: 0,
+        likedByMe: false,
+        createdAt: postRow.created_at,
+      };
+    } catch (err) {
+      // Hata olursa yarım kalan gönderi satırını ve yüklenmiş dosyaları temizle.
+      if (postInserted) {
+        await supabase.from('posts').delete().eq('id', postId);
+      }
+      if (uploadedPaths.length > 0) {
+        await storageService.deletePostImages(uploadedPaths);
+      }
+      throw err;
     }
-
-    const newPost: Post = {
-      id: `post_u_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
-      authorId: author.id,
-      type,
-      imageUrls: savedImageUrls,
-      caption: cleanedCaption,
-      question: cleanedQuestion || undefined,
-      likeCount: 0,
-      createdAt: new Date().toISOString(),
-    };
-
-    const existing = await loadUserPosts();
-    await saveUserPosts([newPost, ...existing]);
-
-    return {
-      ...newPost,
-      author,
-      likedByMe: false,
-      commentCount: 0,
-    };
   },
 
-  async toggleLike(_postId, _userId, nextLiked) {
-    await wait(80);
-    return { liked: nextLiked };
+  async toggleLike(postId, userId, nextLiked) {
+    if (!isSupabaseConfigured) {
+      throw new Error('Supabase ayarları eksik.');
+    }
+
+    if (nextLiked) {
+      const { error } = await supabase.from('post_likes').insert({
+        post_id: postId,
+        user_id: userId,
+      });
+      if (error && error.code !== '23505') {
+        throw mapNetworkError(error, 'Beğeni kaydedilemedi.');
+      }
+      return { liked: true };
+    }
+
+    const { error } = await supabase
+      .from('post_likes')
+      .delete()
+      .eq('post_id', postId)
+      .eq('user_id', userId);
+
+    if (error) {
+      throw mapNetworkError(error, 'Beğeni kaldırılamadı.');
+    }
+    return { liked: false };
   },
 
   async getComments(postId) {
-    await wait(120);
-    const rawComments = MOCK_COMMENTS.filter((c) => c.postId === postId).sort(
-      (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
-    );
+    if (!isSupabaseConfigured || !postId) return [];
 
-    const authors = await userService.getUsersByIds(rawComments.map((c) => c.authorId));
-    return rawComments
-      .map((comment) => {
-        const author = authors[comment.authorId];
-        if (!author) return null;
-        return { ...comment, author };
-      })
+    const { data, error } = await supabase
+      .from('comments')
+      .select(
+        'id, post_id, author_id, body, is_suggestion, created_at, author:profiles!comments_author_id_fkey(id, username, display_name, bio, avatar_path, is_private, joined_at)',
+      )
+      .eq('post_id', postId)
+      .order('created_at', { ascending: true });
+
+    if (error || !data) return [];
+
+    return (data as unknown as CommentRow[])
+      .map(mapCommentRow)
       .filter((item): item is CommentWithAuthor => item !== null);
   },
 
   async addComment({ postId, author, text, isSuggestion }) {
-    await wait(120);
+    if (!isSupabaseConfigured) {
+      throw new Error('Supabase ayarları eksik.');
+    }
     const trimmed = text.trim();
     if (!trimmed) {
       throw new Error('Yorum metni boş olamaz.');
     }
+    if (trimmed.length > 500) {
+      throw new Error('Yorum en fazla 500 karakter olabilir.');
+    }
+
+    const { data, error } = await supabase
+      .from('comments')
+      .insert({
+        post_id: postId,
+        author_id: author.id,
+        body: trimmed,
+        is_suggestion: isSuggestion,
+      })
+      .select('id, post_id, author_id, body, is_suggestion, created_at')
+      .single<{
+        id: string;
+        post_id: string;
+        author_id: string;
+        body: string;
+        is_suggestion: boolean;
+        created_at: string;
+      }>();
+
+    if (error || !data) {
+      throw mapNetworkError(error, 'Yorum gönderilemedi. Tekrar dene.');
+    }
 
     return {
-      id: `c_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
-      postId,
-      authorId: author.id,
+      id: data.id,
+      postId: data.post_id,
+      authorId: data.author_id,
       author,
-      text: trimmed,
-      isSuggestion,
-      createdAt: new Date().toISOString(),
+      text: data.body,
+      isSuggestion: Boolean(data.is_suggestion),
+      createdAt: data.created_at,
     };
   },
 };

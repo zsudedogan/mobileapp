@@ -18,6 +18,7 @@ export type Post = {
   authorId: string;
   type: PostType;
   imageUrls: string[];
+  imagePaths?: string[]; // Özel bucket'taki kalıcı yollar (expo-image cacheKey için)
   caption: string;
   question?: string;
   likeCount: number;

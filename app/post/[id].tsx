@@ -1,6 +1,7 @@
 import { ComponentRef, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -146,7 +147,13 @@ export default function PostDetailScreen() {
               <PostCard
                 post={post}
                 onToggleLike={() => {
-                  if (viewerId) toggleLike(post.id, viewerId);
+                  if (!viewerId) return;
+                  toggleLike(post.id, viewerId).catch((err) => {
+                    Alert.alert(
+                      'Beğeni güncellenemedi',
+                      err instanceof Error && err.message ? err.message : 'Lütfen tekrar dene.',
+                    );
+                  });
                 }}
               />
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -22,10 +22,13 @@ export default function HomeScreen() {
   const basePosts = useFeedStore((s) => s.basePosts);
   const likedByUser = useFeedStore((s) => s.likedByUser);
   const addedComments = useFeedStore((s) => s.addedComments);
+  const nextCursor = useFeedStore((s) => s.nextCursor);
   const loading = useFeedStore((s) => s.loading);
+  const loadingMore = useFeedStore((s) => s.loadingMore);
   const refreshing = useFeedStore((s) => s.refreshing);
   const error = useFeedStore((s) => s.error);
   const loadFeed = useFeedStore((s) => s.loadFeed);
+  const loadMoreFeed = useFeedStore((s) => s.loadMoreFeed);
   const toggleLike = useFeedStore((s) => s.toggleLike);
 
   const follows = useFollowStore((s) => s.follows);
@@ -63,17 +66,34 @@ export default function HomeScreen() {
     }
   }, [viewerId, loadFeed, loadStoryRings]);
 
+  const handleEndReached = useCallback(() => {
+    if (viewerId && nextCursor && !loading && !loadingMore) {
+      loadMoreFeed(viewerId);
+    }
+  }, [viewerId, nextCursor, loading, loadingMore, loadMoreFeed]);
+
+  const handleToggleLike = useCallback(
+    (postId: string) => {
+      if (!viewerId) return;
+      toggleLike(postId, viewerId).catch((err) => {
+        Alert.alert(
+          'Beğeni güncellenemedi',
+          err instanceof Error && err.message ? err.message : 'Lütfen tekrar dene.',
+        );
+      });
+    },
+    [viewerId, toggleLike],
+  );
+
   const renderItem = useCallback(
     ({ item }: { item: FeedPost }) => (
       <PostCard
         post={item}
         onPress={() => router.push({ pathname: '/post/[id]', params: { id: item.id } })}
-        onToggleLike={() => {
-          if (viewerId) toggleLike(item.id, viewerId);
-        }}
+        onToggleLike={() => handleToggleLike(item.id)}
       />
     ),
-    [viewerId, toggleLike],
+    [handleToggleLike],
   );
 
   const header = useMemo(
@@ -113,7 +133,6 @@ export default function HomeScreen() {
 
         <View style={styles.feedHeadingRow}>
           <AppText variant="heading">Akış</AppText>
-          <AppText variant="caption" muted>Demo içerik</AppText>
         </View>
       </View>
     ),
@@ -150,11 +169,21 @@ export default function HomeScreen() {
         <Ionicons name="sparkles-outline" size={26} color={colors.brown} />
         <AppText variant="heading">Henüz kombin yok</AppText>
         <AppText variant="caption" muted style={styles.centerText}>
-          Takip ettiğin kişilerin kombinleri ve soruların burada görünecek.
+          Takip ettiğin kişilerin kombinleri ve kendi paylaşımların burada görünecek.
         </AppText>
       </View>
     );
   }, [loading, error, viewerId, loadFeed]);
+
+  const footerComponent = useMemo(() => {
+    if (!loadingMore) return null;
+    return (
+      <View style={styles.footerLoader}>
+        <ActivityIndicator size="small" color={colors.brown} />
+        <AppText variant="caption" muted>Daha fazla kombin yükleniyor…</AppText>
+      </View>
+    );
+  }, [loadingMore]);
 
   return (
     <SafeAreaView edges={['top']} style={styles.safe}>
@@ -164,6 +193,9 @@ export default function HomeScreen() {
         renderItem={renderItem}
         ListHeaderComponent={header}
         ListEmptyComponent={emptyComponent}
+        ListFooterComponent={footerComponent}
+        onEndReached={handleEndReached}
+        onEndReachedThreshold={0.4}
         contentContainerStyle={styles.listContent}
         ItemSeparatorComponent={() => <View style={{ height: spacing.lg }} />}
         showsVerticalScrollIndicator={false}
@@ -249,5 +281,12 @@ const styles = StyleSheet.create({
   },
   centerText: {
     textAlign: 'center',
+  },
+  footerLoader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    paddingVertical: spacing.lg,
   },
 });
