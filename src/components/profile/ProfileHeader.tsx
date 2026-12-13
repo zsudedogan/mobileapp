@@ -12,6 +12,9 @@ type Props = {
   followingCount: number;
   onPressFollowers: () => void;
   onPressFollowing: () => void;
+  onPressAddStory?: () => void;
+  onPressAvatar?: () => void;
+  hasActiveStory?: boolean;
   actions?: ReactNode;
 };
 
@@ -23,12 +26,47 @@ export function ProfileHeader({
   followingCount,
   onPressFollowers,
   onPressFollowing,
+  onPressAddStory,
+  onPressAvatar,
+  hasActiveStory = false,
   actions,
 }: Props) {
+  const avatarNode = (
+    <View style={[styles.avatarRing, hasActiveStory && styles.avatarRingActive]}>
+      <Avatar uri={user.avatarUrl} name={user.displayName || user.username} size={80} />
+    </View>
+  );
+
   return (
     <View style={styles.container}>
       <View style={styles.identityRow}>
-        <Avatar uri={user.avatarUrl} name={user.displayName || user.username} size={80} />
+        <View style={styles.avatarWrapper}>
+          {onPressAvatar ? (
+            <Pressable
+              onPress={onPressAvatar}
+              accessibilityRole="button"
+              accessibilityLabel={hasActiveStory ? 'Story’ni izle' : 'Story ekle'}
+              style={({ pressed }) => pressed && { opacity: 0.82 }}
+            >
+              {avatarNode}
+            </Pressable>
+          ) : (
+            avatarNode
+          )}
+
+          {onPressAddStory ? (
+            <Pressable
+              onPress={onPressAddStory}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Kameradan yeni story ekle"
+              style={({ pressed }) => [styles.addStoryBadge, pressed && { opacity: 0.78 }]}
+            >
+              <Ionicons name="add" size={16} color={colors.white} />
+            </Pressable>
+          ) : null}
+        </View>
+
         <View style={styles.statsRow}>
           <StatItem label="Gönderi" value={postCount} />
           <StatItem label="Takipçi" value={followerCount} onPress={onPressFollowers} />
@@ -88,6 +126,31 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.lg,
+  },
+  avatarWrapper: {
+    position: 'relative',
+  },
+  avatarRing: {
+    padding: 2,
+    borderRadius: 46,
+    borderWidth: 2,
+    borderColor: 'transparent',
+  },
+  avatarRingActive: {
+    borderColor: colors.brown,
+  },
+  addStoryBadge: {
+    position: 'absolute',
+    right: -1,
+    bottom: -1,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: colors.black,
+    borderWidth: 2.5,
+    borderColor: colors.cream,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   statsRow: {
     flex: 1,

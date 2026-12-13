@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { PostGrid, ProfileHeader } from '@/components/profile';
 import { AppText, Button, Screen } from '@/components/ui';
@@ -12,6 +12,7 @@ import {
   getPendingIncomingIds,
   useFollowStore,
 } from '@/store/followStore';
+import { useStoryStore } from '@/store/storyStore';
 import { colors, fonts, radius, spacing } from '@/theme';
 import type { FeedPost } from '@/types/models';
 
@@ -23,9 +24,21 @@ export default function ProfileScreen() {
   const follows = useFollowStore((s) => s.follows);
   const loadedForViewerId = useFollowStore((s) => s.loadedForViewerId);
   const loadFollows = useFollowStore((s) => s.loadFollows);
+  const storyRings = useStoryStore((s) => s.rings);
+  const loadStoryRings = useStoryStore((s) => s.loadRings);
 
   const [posts, setPosts] = useState<FeedPost[]>([]);
   const [stats, setStats] = useState<ProfileStats>({ postCount: 0, followerCount: 0, followingCount: 0 });
+
+  const myRing = useMemo(() => storyRings.find((r) => r.isSelf), [storyRings]);
+  const hasActiveStory = Boolean(myRing && myRing.stories.length > 0);
+
+  const refreshProfileData = useCallback(() => {
+    if (!user?.id) return;
+    postService.getPostsByAuthor(user.id, user.id).then(setPosts).catch(() => {});
+    userService.getProfileStats(user.id).then(setStats).catch(() => {});
+    loadStoryRings(user.id);
+  }, [user?.id, loadStoryRings]);
 
   useEffect(() => {
     if (user?.id && loadedForViewerId !== user.id) {
@@ -34,30 +47,14 @@ export default function ProfileScreen() {
   }, [user?.id, loadedForViewerId, loadFollows]);
 
   useEffect(() => {
-    let active = true;
-    if (!user?.id) return;
+    refreshProfileData();
+  }, [refreshProfileData, user?.username, user?.avatarUrl, follows, feedPostsCount]);
 
-    postService.getPostsByAuthor(user.id, user.id).then((list) => {
-      if (active) setPosts(list);
-    });
-
-    return () => {
-      active = false;
-    };
-  }, [user?.id, user?.username, user?.avatarUrl, feedPostsCount]);
-
-  useEffect(() => {
-    let active = true;
-    if (!user?.id) return;
-
-    userService.getProfileStats(user.id).then((res) => {
-      if (active) setStats(res);
-    });
-
-    return () => {
-      active = false;
-    };
-  }, [user?.id, follows, feedPostsCount]);
+  useFocusEffect(
+    useCallback(() => {
+      refreshProfileData();
+    }, [refreshProfileData]),
+  );
 
   const followerCount = stats.followerCount;
   const followingCount = stats.followingCount;
@@ -90,6 +87,15 @@ export default function ProfileScreen() {
         postCount={posts.length}
         followerCount={followerCount}
         followingCount={followingCount}
+        hasActiveStory={hasActiveStory}
+        onPressAddStory={() => router.push('/camera')}
+        onPressAvatar={() => {
+          if (hasActiveStory) {
+            router.push({ pathname: '/story/[userId]', params: { userId: user.id } });
+          } else {
+            router.push('/camera');
+          }
+        }}
         onPressFollowers={() =>
           router.push({ pathname: '/follows/[type]', params: { type: 'followers', userId: user.id } })
         }

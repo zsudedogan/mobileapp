@@ -30,6 +30,14 @@ export type CreatePostInput = {
   imageUris: string[];
   caption: string;
   question?: string;
+  onProgress?: (label: string) => void;
+};
+
+export type UpdatePostInput = {
+  postId: string;
+  type: PostType;
+  caption: string;
+  question?: string;
 };
 
 export type FeedPostsOptions = {
@@ -94,9 +102,12 @@ export interface PostService {
   getPost(id: string, viewerId?: string): Promise<FeedPost | null>;
   getPostsByAuthor(authorId: string, viewerId?: string): Promise<FeedPost[]>;
   createPost(input: CreatePostInput): Promise<FeedPost>;
+  updatePost(input: UpdatePostInput): Promise<{ caption: string; question?: string }>;
+  deletePost(postId: string, imagePaths?: string[]): Promise<void>;
   toggleLike(postId: string, userId: string, nextLiked: boolean): Promise<{ liked: boolean }>;
   getComments(postId: string): Promise<CommentWithAuthor[]>;
   addComment(input: AddCommentInput): Promise<CommentWithAuthor>;
+  deleteComment(commentId: string): Promise<void>;
 }
 
 const EXPLORE_ASPECT_RATIOS = [0.72, 0.94, 0.68, 1.0, 0.78, 0.86];
@@ -315,7 +326,7 @@ export const postService: PostService = {
     return hydrateRpcRows(data as RpcPostRow[]);
   },
 
-  async createPost({ author, type, imageUris, caption, question }) {
+  async createPost({ author, type, imageUris, caption, question, onProgress }) {
     if (!isSupabaseConfigured) {
       throw new Error('Supabase ayarları eksik.');
     }
@@ -345,9 +356,15 @@ export const postService: PostService = {
 
     try {
       // 1) Önce tüm fotoğrafları özel `post-images` bucket'ına yükle ({authorId}/{postId}/{n}.jpg)
+      onProgress?.(
+        imageUris.length > 1
+          ? `${imageUris.length} fotoğraf hazırlanıp yükleniyor…`
+          : 'Fotoğraf hazırlanıp yükleniyor…',
+      );
       uploadedPaths = await storageService.uploadPostImages(author.id, postId, imageUris);
 
       // 2) Gönderi kaydını oluştur
+      onProgress?.('Gönderi kaydediliyor…');
       const { data: postRow, error: postError } = await supabase
         .from('posts')
         .insert({
@@ -403,6 +420,87 @@ export const postService: PostService = {
         await storageService.deletePostImages(uploadedPaths);
       }
       throw err;
+    }
+  },
+
+  async updatePost({ postId, type, caption, question }) {
+    if (!isSupabaseConfigured) {
+      throw new Error('Supabase ayarları eksik.');
+    }
+
+    const cleanedCaption = caption.trim();
+    const cleanedQuestion = question?.trim() ?? '';
+
+    if (cleanedCaption.length > 500) {
+      throw new Error('Açıklama en fazla 500 karakter olabilir.');
+    }
+    if (cleanedQuestion.length > 150) {
+      throw new Error('Soru en fazla 150 karakter olabilir.');
+    }
+    if (isQuestionRequiredForType(type) && !cleanedQuestion) {
+      throw new Error('Bu gönderi türünde soru alanı boş bırakılamaz.');
+    }
+
+    const { data, error } = await supabase
+      .from('posts')
+      .update({
+        caption: cleanedCaption,
+        question: cleanedQuestion || null,
+      })
+      .eq('id', postId)
+      .select('id, caption, question')
+      .maybeSingle<{ id: string; caption: string; question: string | null }>();
+
+    if (error) {
+      throw mapNetworkError(error, 'Gönderi güncellenemedi. Tekrar dene.');
+    }
+    if (!data) {
+      throw new Error('Yalnızca kendi gönderini düzenleyebilirsin.');
+    }
+
+    return {
+      caption: data.caption ?? '',
+      question: data.question ?? undefined,
+    };
+  },
+
+  async deletePost(postId, imagePaths = []) {
+    if (!isSupabaseConfigured) {
+      throw new Error('Supabase ayarları eksik.');
+    }
+
+    // Görselleri silmeden önce eğer yol listesi gelmediyse post_images'tan al
+    let pathsToRemove = imagePaths.filter(Boolean);
+    if (pathsToRemove.length === 0) {
+      const { data: imgRows } = await supabase
+        .from('post_images')
+        .select('path')
+        .eq('post_id', postId);
+      if (Array.isArray(imgRows)) {
+        pathsToRemove = imgRows
+          .map((r) => (r as { path?: string }).path)
+          .filter((p): p is string => Boolean(p));
+      }
+    }
+
+    // Önce veritabanından sil (RLS yalnızca gönderi sahibine izin verir).
+    const { data, error } = await supabase
+      .from('posts')
+      .delete()
+      .eq('id', postId)
+      .select('id')
+      .maybeSingle<{ id: string }>();
+
+    if (error) {
+      throw mapNetworkError(error, 'Gönderi silinemedi. Tekrar dene.');
+    }
+    if (!data) {
+      throw new Error('Yalnızca kendi gönderini silebilirsin.');
+    }
+
+    // Veritabanı silinince özel bucket'taki fotoğrafları da temizle.
+    if (pathsToRemove.length > 0) {
+      await storageService.deletePostImages(pathsToRemove);
     }
   },
 
@@ -495,5 +593,25 @@ export const postService: PostService = {
       isSuggestion: Boolean(data.is_suggestion),
       createdAt: data.created_at,
     };
+  },
+
+  async deleteComment(commentId) {
+    if (!isSupabaseConfigured) {
+      throw new Error('Supabase ayarları eksik.');
+    }
+
+    const { data, error } = await supabase
+      .from('comments')
+      .delete()
+      .eq('id', commentId)
+      .select('id')
+      .maybeSingle<{ id: string }>();
+
+    if (error) {
+      throw mapNetworkError(error, 'Yorum silinemedi. Tekrar dene.');
+    }
+    if (!data) {
+      throw new Error('Yalnızca kendi yorumunu silebilirsin.');
+    }
   },
 };

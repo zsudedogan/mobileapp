@@ -36,6 +36,7 @@ export default function StoryViewerScreen() {
   const markSeen = useStoryStore((s) => s.markSeen);
   const loadPollResult = useStoryStore((s) => s.loadPollResult);
   const votePoll = useStoryStore((s) => s.votePoll);
+  const deleteStory = useStoryStore((s) => s.deleteStory);
   const pollResultsByPollId = useStoryStore((s) => s.pollResultsByPollId);
 
   const [owner, setOwner] = useState<User | null>(null);
@@ -44,6 +45,7 @@ export default function StoryViewerScreen() {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [paused, setPaused] = useState(false);
   const [voting, setVoting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const progress = useRef(new Animated.Value(0)).current;
   const progressValueRef = useRef(0);
@@ -214,6 +216,49 @@ export default function StoryViewerScreen() {
     }
   }
 
+  function handleConfirmDeleteStory() {
+    if (!currentStory || deleting) return;
+    setPaused(true);
+    Alert.alert(
+      'Story’yi sil',
+      'Bu story ve fotoğrafı kalıcı olarak silinecek. Devam etmek istiyor musun?',
+      [
+        {
+          text: 'Vazgeç',
+          style: 'cancel',
+          onPress: () => setPaused(false),
+        },
+        {
+          text: 'Sil',
+          style: 'destructive',
+          onPress: async () => {
+            setDeleting(true);
+            try {
+              await deleteStory(currentStory.id, currentStory.imagePath);
+              const remaining = stories.filter((s) => s.id !== currentStory.id);
+              if (remaining.length === 0) {
+                closeViewer();
+              } else {
+                setStories(remaining);
+                setCurrentIndex((idx) => Math.min(idx, remaining.length - 1));
+                setPaused(false);
+              }
+            } catch (err) {
+              setPaused(false);
+              Alert.alert(
+                'Story silinemedi',
+                err instanceof Error && err.message ? err.message : 'Lütfen tekrar dene.',
+              );
+            } finally {
+              setDeleting(false);
+            }
+          },
+        },
+      ],
+    );
+  }
+
+  const isOwnStory = Boolean(currentStory && viewerId && currentStory.authorId === viewerId);
   const pollResult = currentStory?.poll ? pollResultsByPollId[currentStory.poll.id] : undefined;
 
   return (
@@ -302,15 +347,30 @@ export default function StoryViewerScreen() {
                 </View>
               </Pressable>
 
-              <Pressable
-                onPress={closeViewer}
-                hitSlop={12}
-                accessibilityRole="button"
-                accessibilityLabel="Story’yi kapat"
-                style={({ pressed }) => [styles.closeBtn, pressed && { opacity: 0.7 }]}
-              >
-                <Ionicons name="close" size={24} color={colors.white} />
-              </Pressable>
+              <View style={styles.headerActions}>
+                {isOwnStory ? (
+                  <Pressable
+                    onPress={handleConfirmDeleteStory}
+                    disabled={deleting}
+                    hitSlop={10}
+                    accessibilityRole="button"
+                    accessibilityLabel="Story’yi sil"
+                    style={({ pressed }) => [styles.closeBtn, pressed && { opacity: 0.7 }]}
+                  >
+                    <Ionicons name="trash-outline" size={19} color={colors.white} />
+                  </Pressable>
+                ) : null}
+
+                <Pressable
+                  onPress={closeViewer}
+                  hitSlop={12}
+                  accessibilityRole="button"
+                  accessibilityLabel="Story’yi kapat"
+                  style={({ pressed }) => [styles.closeBtn, pressed && { opacity: 0.7 }]}
+                >
+                  <Ionicons name="close" size={24} color={colors.white} />
+                </Pressable>
+              </View>
             </View>
           </SafeAreaView>
 
@@ -421,6 +481,11 @@ const styles = StyleSheet.create({
     color: 'rgba(255, 255, 255, 0.8)',
     fontSize: 12,
     lineHeight: 16,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
   },
   closeBtn: {
     width: 36,

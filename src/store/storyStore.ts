@@ -16,6 +16,7 @@ type StoryState = {
   markSeen: (viewerId: string, storyId: string) => Promise<void>;
   loadPollResult: (viewerId: string, poll: Poll, ownerId: string) => Promise<PollResult>;
   votePoll: (viewerId: string, storyId: string, pollId: string, optionId: string) => Promise<PollResult | null>;
+  deleteStory: (storyId: string, imagePath?: string) => Promise<void>;
   reset: () => void;
 };
 
@@ -122,6 +123,32 @@ export const useStoryStore = create<StoryState>()((set, get) => ({
           pollResultsByPollId: { ...state.pollResultsByPollId, [pollId]: previous },
         }));
       }
+      throw err;
+    }
+  },
+
+  deleteStory: async (storyId, imagePath) => {
+    const prevRings = get().rings;
+
+    // İyimser silme
+    set((state) => ({
+      rings: state.rings.map((ring) => {
+        if (!ring.stories.some((s) => s.id === storyId)) return ring;
+        const remaining = ring.stories.filter((s) => s.id !== storyId);
+        return {
+          ...ring,
+          stories: remaining,
+          hasUnseen: remaining.some((s) => !s.seen),
+          latestCreatedAt: remaining[remaining.length - 1]?.createdAt ?? null,
+        };
+      }),
+    }));
+
+    try {
+      await storyService.deleteStory(storyId, imagePath);
+    } catch (err) {
+      // Hata durumunda geri al (rollback)
+      set({ rings: prevRings });
       throw err;
     }
   },

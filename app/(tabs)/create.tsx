@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
   Platform,
@@ -62,6 +63,7 @@ export default function CreateScreen() {
 
   const [errors, setErrors] = useState<FormErrors>({});
   const [submitting, setSubmitting] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<string | null>(null);
   const [captionFocused, setCaptionFocused] = useState(false);
   const [questionFocused, setQuestionFocused] = useState(false);
 
@@ -185,6 +187,7 @@ export default function CreateScreen() {
     if (Object.keys(nextErrors).length > 0) return;
 
     setSubmitting(true);
+    setUploadProgress('Fotoğraflar hazırlanıyor…');
     try {
       const created = await postService.createPost({
         author: user,
@@ -192,6 +195,7 @@ export default function CreateScreen() {
         imageUris,
         caption: trimmedCaption,
         question: trimmedQuestion || undefined,
+        onProgress: (label) => setUploadProgress(label),
       });
 
       prependPost(created);
@@ -203,9 +207,10 @@ export default function CreateScreen() {
         form:
           err instanceof Error && err.message
             ? err.message
-            : 'Fotoğraflar kaydedilirken veya gönderi paylaşılırken bir sorun oluştu. Tekrar dene.',
+            : 'Fotoğraflar kaydedilirken veya gönderi paylaşılırken bir sorun oluştu. Taslağın korundu, tekrar deneyebilirsin.',
       });
     } finally {
+      setUploadProgress(null);
       setSubmitting(false);
     }
   }
@@ -471,13 +476,24 @@ export default function CreateScreen() {
               </View>
 
               {errors.form ? (
-                <AppText variant="caption" style={styles.errorText}>{errors.form}</AppText>
+                <View style={styles.formErrorBox}>
+                  <AppText variant="caption" style={styles.errorText}>{errors.form}</AppText>
+                </View>
+              ) : null}
+
+              {submitting && uploadProgress ? (
+                <View style={styles.progressBox}>
+                  <ActivityIndicator size="small" color={colors.brown} />
+                  <AppText variant="caption" style={styles.progressText}>
+                    {uploadProgress}
+                  </AppText>
+                </View>
               ) : null}
 
               {/* 5. Paylaş */}
               <View style={{ marginTop: spacing.xs }}>
                 <Button
-                  label={submitting ? 'Paylaşılıyor…' : 'Paylaş'}
+                  label={submitting ? 'Paylaşılıyor…' : errors.form ? 'Tekrar dene' : 'Paylaş'}
                   onPress={handlePublish}
                   disabled={submitting}
                 />
@@ -703,5 +719,29 @@ const styles = StyleSheet.create({
   },
   errorText: {
     color: colors.danger,
+  },
+  formErrorBox: {
+    padding: spacing.md,
+    borderRadius: radius.md,
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.danger,
+  },
+  progressBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 10,
+    borderRadius: radius.md,
+    backgroundColor: colors.beige,
+    borderWidth: 1,
+    borderColor: colors.beigeDeep,
+  },
+  progressText: {
+    fontFamily: fonts.bodyMedium,
+    color: colors.brown,
+    fontSize: 13,
   },
 });

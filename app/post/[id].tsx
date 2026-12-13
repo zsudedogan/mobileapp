@@ -13,6 +13,7 @@ import {
 import { router, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { EditPostModal } from '@/components/feed/EditPostModal';
 import { PostCard } from '@/components/feed/PostCard';
 import { InspirationSection } from '@/components/inspiration';
 import { AppText, Avatar } from '@/components/ui';
@@ -38,12 +39,16 @@ export default function PostDetailScreen() {
   const loadPostDetail = useFeedStore((s) => s.loadPostDetail);
   const toggleLike = useFeedStore((s) => s.toggleLike);
   const addComment = useFeedStore((s) => s.addComment);
+  const updatePost = useFeedStore((s) => s.updatePost);
+  const deletePost = useFeedStore((s) => s.deletePost);
+  const deleteComment = useFeedStore((s) => s.deleteComment);
 
   const [loadingDetail, setLoadingDetail] = useState(true);
   const [commentText, setCommentText] = useState('');
   const [isSuggestion, setIsSuggestion] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [editingOpen, setEditingOpen] = useState(false);
 
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
@@ -74,6 +79,8 @@ export default function PostDetailScreen() {
     [postId, baseCommentsByPost, addedComments],
   );
 
+  const isPostOwner = Boolean(post && viewerId && post.authorId === viewerId);
+
   async function handleSendComment() {
     if (!postId || !user || !commentText.trim() || submitting) return;
 
@@ -100,6 +107,42 @@ export default function PostDetailScreen() {
     } finally {
       setSubmitting(false);
     }
+  }
+
+  async function handleDeletePost() {
+    if (!post) return;
+    try {
+      await deletePost(post.id);
+      router.back();
+    } catch (err) {
+      Alert.alert(
+        'Gönderi silinemedi',
+        err instanceof Error && err.message ? err.message : 'Lütfen tekrar dene.',
+      );
+    }
+  }
+
+  function handleConfirmDeleteComment(commentId: string) {
+    if (!postId) return;
+    Alert.alert(
+      'Yorumu sil',
+      'Bu yorum kalıcı olarak silinecek. Devam etmek istiyor musun?',
+      [
+        { text: 'Vazgeç', style: 'cancel' },
+        {
+          text: 'Sil',
+          style: 'destructive',
+          onPress: () => {
+            deleteComment(postId, commentId).catch((err) => {
+              Alert.alert(
+                'Yorum silinemedi',
+                err instanceof Error && err.message ? err.message : 'Lütfen tekrar dene.',
+              );
+            });
+          },
+        },
+      ],
+    );
   }
 
   return (
@@ -146,6 +189,10 @@ export default function PostDetailScreen() {
             >
               <PostCard
                 post={post}
+                isOwner={isPostOwner}
+                collapsibleCaption={false}
+                onEdit={isPostOwner ? () => setEditingOpen(true) : undefined}
+                onDelete={isPostOwner ? handleDeletePost : undefined}
                 onToggleLike={() => {
                   if (!viewerId) return;
                   toggleLike(post.id, viewerId).catch((err) => {
@@ -192,7 +239,12 @@ export default function PostDetailScreen() {
                 ) : (
                   <View style={styles.commentList}>
                     {comments.map((comment) => (
-                      <CommentRow key={comment.id} comment={comment} />
+                      <CommentRow
+                        key={comment.id}
+                        comment={comment}
+                        canDelete={Boolean(viewerId && comment.authorId === viewerId && !comment.id.startsWith('temp_'))}
+                        onDelete={() => handleConfirmDeleteComment(comment.id)}
+                      />
                     ))}
                   </View>
                 )}
@@ -261,11 +313,25 @@ export default function PostDetailScreen() {
           </>
         )}
       </KeyboardAvoidingView>
+
+      <EditPostModal
+        post={editingOpen && post ? post : null}
+        onClose={() => setEditingOpen(false)}
+        onSave={updatePost}
+      />
     </SafeAreaView>
   );
 }
 
-function CommentRow({ comment }: { comment: CommentWithAuthor }) {
+function CommentRow({
+  comment,
+  canDelete,
+  onDelete,
+}: {
+  comment: CommentWithAuthor;
+  canDelete: boolean;
+  onDelete: () => void;
+}) {
   const isSuggestion = comment.isSuggestion;
   const openAuthor = () => {
     router.push({ pathname: '/user/[username]', params: { username: comment.author.username } });
@@ -287,9 +353,22 @@ function CommentRow({ comment }: { comment: CommentWithAuthor }) {
               @{comment.author.username}
             </AppText>
           </Pressable>
-          <AppText variant="caption" muted style={styles.commentTime}>
-            {formatRelativeTime(comment.createdAt)}
-          </AppText>
+          <View style={styles.commentMetaRight}>
+            <AppText variant="caption" muted style={styles.commentTime}>
+              {formatRelativeTime(comment.createdAt)}
+            </AppText>
+            {canDelete ? (
+              <Pressable
+                onPress={onDelete}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Yorumu sil"
+                style={({ pressed }) => pressed && { opacity: 0.6 }}
+              >
+                <Ionicons name="trash-outline" size={14} color={colors.textMuted} />
+              </Pressable>
+            ) : null}
+          </View>
         </View>
 
         {isSuggestion ? (
@@ -412,6 +491,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  commentMetaRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: spacing.sm,
   },
   commentUsername: {

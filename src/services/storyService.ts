@@ -31,6 +31,7 @@ export interface StoryService {
   getStoryRings(viewerId: string): Promise<StoryRing[]>;
   getUserStories(targetUserId: string, viewerId: string): Promise<{ user: User; stories: Story[] } | null>;
   createStory(input: CreateStoryInput): Promise<Story>;
+  deleteStory(storyId: string, imagePath?: string): Promise<void>;
   markSeen(viewerId: string, storyId: string): Promise<string[]>;
   vote(viewerId: string, storyId: string, pollId: string, optionId: string): Promise<PollResult | null>;
   getPollResults(viewerId: string, poll: Poll, ownerId: string): Promise<PollResult>;
@@ -408,6 +409,40 @@ export const storyService: StoryService = {
         await storageService.deleteStoryImage(uploadedPath);
       }
       throw err;
+    }
+  },
+
+  async deleteStory(storyId, imagePath) {
+    if (!isSupabaseConfigured) {
+      throw new Error('Supabase ayarları eksik.');
+    }
+
+    let pathToRemove = imagePath;
+    if (!pathToRemove) {
+      const { data: row } = await supabase
+        .from('stories')
+        .select('image_path')
+        .eq('id', storyId)
+        .maybeSingle<{ image_path: string }>();
+      pathToRemove = row?.image_path;
+    }
+
+    const { data, error } = await supabase
+      .from('stories')
+      .delete()
+      .eq('id', storyId)
+      .select('id')
+      .maybeSingle<{ id: string }>();
+
+    if (error) {
+      throw mapNetworkError(error, 'Story silinemedi. Tekrar dene.');
+    }
+    if (!data) {
+      throw new Error('Yalnızca kendi story’ni silebilirsin.');
+    }
+
+    if (pathToRemove) {
+      await storageService.deleteStoryImage(pathToRemove);
     }
   },
 

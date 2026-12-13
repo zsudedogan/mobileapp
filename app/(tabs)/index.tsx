@@ -12,6 +12,7 @@ import {
 import { router, useFocusEffect } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { EditPostModal } from '@/components/feed/EditPostModal';
 import { PostCard } from '@/components/feed/PostCard';
 import { StoryBar } from '@/components/story';
 import { AppText, Button } from '@/components/ui';
@@ -36,9 +37,13 @@ export default function HomeScreen() {
   const loadingMore = useFeedStore((s) => s.loadingMore);
   const refreshing = useFeedStore((s) => s.refreshing);
   const error = useFeedStore((s) => s.error);
+  const toastMessage = useFeedStore((s) => s.toastMessage);
   const loadFeed = useFeedStore((s) => s.loadFeed);
   const loadMoreFeed = useFeedStore((s) => s.loadMoreFeed);
   const toggleLike = useFeedStore((s) => s.toggleLike);
+  const updatePost = useFeedStore((s) => s.updatePost);
+  const deletePost = useFeedStore((s) => s.deletePost);
+  const showToast = useFeedStore((s) => s.showToast);
 
   const follows = useFollowStore((s) => s.follows);
   const loadedForViewerId = useFollowStore((s) => s.loadedForViewerId);
@@ -48,7 +53,15 @@ export default function HomeScreen() {
   const loadStoryRings = useStoryStore((s) => s.loadRings);
 
   const [weatherRefreshKey, setWeatherRefreshKey] = useState(0);
+  const [editingPost, setEditingPost] = useState<FeedPost | null>(null);
   const openingCameraRef = useRef(false);
+
+  // Toast bildirimi 2.6 sn sonra kendiliğinden kaybolur.
+  useEffect(() => {
+    if (!toastMessage) return;
+    const timer = setTimeout(() => showToast(null), 2600);
+    return () => clearTimeout(timer);
+  }, [toastMessage, showToast]);
 
   const openStoryCamera = useCallback(() => {
     if (openingCameraRef.current) return;
@@ -59,8 +72,7 @@ export default function HomeScreen() {
     }, 500);
   }, []);
 
-  // Sol kenardan sağa kaydırınca Instagram tarzı tam ekran Story kamerasını açar
-  // (yatay gönderi kaydırması ve StoryBar ile çakışmaz).
+  // Sol kenardan sağa kaydırınca Instagram tarzı tam ekran Story kamerasını açar.
   const edgeSwipeResponder = useMemo(
     () =>
       PanResponder.create({
@@ -89,7 +101,6 @@ export default function HomeScreen() {
     }
   }, [viewerId, follows, loadFeed, loadStoryRings]);
 
-  // Story izleyicisinden veya profil/takip değişikliğinden dönünce story halkalarını tazele.
   useFocusEffect(
     useCallback(() => {
       if (viewerId) {
@@ -130,15 +141,33 @@ export default function HomeScreen() {
     [viewerId, toggleLike],
   );
 
+  const handleDeletePost = useCallback(
+    (postId: string) => {
+      deletePost(postId).catch((err) => {
+        Alert.alert(
+          'Gönderi silinemedi',
+          err instanceof Error && err.message ? err.message : 'Lütfen tekrar dene.',
+        );
+      });
+    },
+    [deletePost],
+  );
+
   const renderItem = useCallback(
-    ({ item }: { item: FeedPost }) => (
-      <PostCard
-        post={item}
-        onPress={() => router.push({ pathname: '/post/[id]', params: { id: item.id } })}
-        onToggleLike={() => handleToggleLike(item.id)}
-      />
-    ),
-    [handleToggleLike],
+    ({ item }: { item: FeedPost }) => {
+      const isOwner = Boolean(viewerId && item.authorId === viewerId);
+      return (
+        <PostCard
+          post={item}
+          isOwner={isOwner}
+          onPress={() => router.push({ pathname: '/post/[id]', params: { id: item.id } })}
+          onToggleLike={() => handleToggleLike(item.id)}
+          onEdit={isOwner ? () => setEditingPost(item) : undefined}
+          onDelete={isOwner ? () => handleDeletePost(item.id) : undefined}
+        />
+      );
+    },
+    [viewerId, handleToggleLike, handleDeletePost],
   );
 
   const header = useMemo(
@@ -196,9 +225,9 @@ export default function HomeScreen() {
   const emptyComponent = useMemo(() => {
     if (loading) {
       return (
-        <View style={styles.stateBox}>
-          <ActivityIndicator color={colors.brown} />
-          <AppText variant="caption" muted>Kombinler yükleniyor…</AppText>
+        <View style={styles.skeletonList}>
+          <FeedSkeletonCard />
+          <FeedSkeletonCard />
         </View>
       );
     }
@@ -206,7 +235,7 @@ export default function HomeScreen() {
     if (error) {
       return (
         <View style={styles.stateBox}>
-          <Ionicons name="alert-circle-outline" size={26} color={colors.brown} />
+          <Ionicons name="cloud-offline-outline" size={26} color={colors.brown} />
           <AppText variant="heading">Akış yüklenemedi</AppText>
           <AppText variant="caption" muted style={styles.centerText}>{error}</AppText>
           {viewerId ? (
@@ -220,11 +249,17 @@ export default function HomeScreen() {
 
     return (
       <View style={styles.stateBox}>
-        <Ionicons name="sparkles-outline" size={26} color={colors.brown} />
-        <AppText variant="heading">Henüz kombin yok</AppText>
+        <Ionicons name="compass-outline" size={28} color={colors.brown} />
+        <AppText variant="heading">Akışın henüz boş</AppText>
         <AppText variant="caption" muted style={styles.centerText}>
-          Takip ettiğin kişilerin kombinleri ve kendi paylaşımların burada görünecek.
+          Yeni stiller keşfetmek için Explore’dan insanları takip edebilir ya da ilk kombinini paylaşabilirsin.
         </AppText>
+        <View style={styles.emptyActions}>
+          <Button
+            label="Explore’dan insanları keşfet"
+            onPress={() => router.push('/(tabs)/explore')}
+          />
+        </View>
       </View>
     );
   }, [loading, error, viewerId, loadFeed]);
@@ -253,6 +288,9 @@ export default function HomeScreen() {
         contentContainerStyle={styles.listContent}
         ItemSeparatorComponent={() => <View style={{ height: spacing.lg }} />}
         showsVerticalScrollIndicator={false}
+        initialNumToRender={4}
+        maxToRenderPerBatch={4}
+        windowSize={7}
         removeClippedSubviews
         refreshControl={
           <RefreshControl
@@ -269,7 +307,43 @@ export default function HomeScreen() {
         style={styles.edgeSwipeZone}
         pointerEvents="box-only"
       />
+
+      {/* Kısa başarı bildirimi (Paylaşıldı / Güncellendi / Silindi) */}
+      {toastMessage ? (
+        <View pointerEvents="none" style={styles.toastWrap}>
+          <View style={styles.toastPill}>
+            <Ionicons name="checkmark-circle" size={16} color={colors.cream} />
+            <AppText variant="caption" style={styles.toastText}>{toastMessage}</AppText>
+          </View>
+        </View>
+      ) : null}
+
+      <EditPostModal
+        post={editingPost}
+        onClose={() => setEditingPost(null)}
+        onSave={updatePost}
+      />
     </SafeAreaView>
+  );
+}
+
+function FeedSkeletonCard() {
+  return (
+    <View style={styles.skeletonCard}>
+      <View style={styles.skeletonHeader}>
+        <View style={styles.skeletonAvatar} />
+        <View style={styles.skeletonHeaderLines}>
+          <View style={[styles.skeletonBar, { width: '42%' }]} />
+          <View style={[styles.skeletonBar, { width: '24%', height: 10 }]} />
+        </View>
+        <View style={styles.skeletonBadge} />
+      </View>
+      <View style={styles.skeletonImage} />
+      <View style={styles.skeletonBody}>
+        <View style={[styles.skeletonBar, { width: '86%' }]} />
+        <View style={[styles.skeletonBar, { width: '62%' }]} />
+      </View>
+    </View>
   );
 }
 
@@ -331,6 +405,53 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginTop: spacing.xs,
   },
+  skeletonList: {
+    gap: spacing.lg,
+  },
+  skeletonCard: {
+    backgroundColor: colors.white,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    overflow: 'hidden',
+  },
+  skeletonHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm + 2,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 12,
+  },
+  skeletonAvatar: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: colors.beige,
+  },
+  skeletonHeaderLines: {
+    flex: 1,
+    gap: 6,
+  },
+  skeletonBar: {
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: colors.beige,
+  },
+  skeletonBadge: {
+    width: 76,
+    height: 22,
+    borderRadius: radius.pill,
+    backgroundColor: colors.beige,
+  },
+  skeletonImage: {
+    width: '100%',
+    aspectRatio: 4 / 5,
+    backgroundColor: colors.beige,
+  },
+  skeletonBody: {
+    padding: spacing.md,
+    gap: 8,
+  },
   stateBox: {
     alignItems: 'center',
     gap: spacing.sm,
@@ -342,6 +463,10 @@ const styles = StyleSheet.create({
   },
   centerText: {
     textAlign: 'center',
+  },
+  emptyActions: {
+    marginTop: spacing.sm,
+    width: '100%',
   },
   footerLoader: {
     flexDirection: 'row',
@@ -357,5 +482,27 @@ const styles = StyleSheet.create({
     bottom: 0,
     width: 24,
     zIndex: 20,
+  },
+  toastWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: spacing.lg,
+    alignItems: 'center',
+    zIndex: 30,
+  },
+  toastPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: radius.pill,
+    backgroundColor: colors.black,
+  },
+  toastText: {
+    color: colors.cream,
+    fontFamily: fonts.bodyMedium,
+    fontSize: 13,
   },
 });

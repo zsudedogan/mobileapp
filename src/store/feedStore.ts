@@ -4,9 +4,8 @@ import type { CommentWithAuthor, FeedPost, User } from '@/types/models';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // FEED DURUM YÖNETİMİ (Zustand + Supabase postService)
-// Yerel AsyncStorage beğeni/yorum katmanı kaldırıldı; tüm gönderiler, beğeniler
-// ve yorumlar gerçek Supabase verisinden gelir. Beğeni iyimser (optimistic)
-// güncellenir, sunucu hatasında eski haline geri alınır.
+// Gönderi, beğeni, yorum, gönderi düzenleme/silme ve yorum silme işlemleri
+// iyimser (optimistic) güncellenir; sunucu hatasında eski haline geri alınır.
 // ─────────────────────────────────────────────────────────────────────────────
 
 const FEED_PAGE_SIZE = 15;
@@ -20,6 +19,7 @@ type FeedState = {
   loadingMore: boolean;
   refreshing: boolean;
   error: string | null;
+  toastMessage: string | null;
 
   // Geriye uyumlu boş yer tutucular (mevcut ekran seçicileri kırılmasın)
   likedByUser: Record<string, Record<string, boolean>>;
@@ -29,13 +29,16 @@ type FeedState = {
   loadMoreFeed: (viewerId: string) => Promise<void>;
   loadPostDetail: (postId: string, viewerId?: string) => Promise<void>;
   prependPost: (post: FeedPost) => void;
+  updatePost: (postId: string, updates: { caption: string; question?: string }) => Promise<void>;
+  deletePost: (postId: string) => Promise<void>;
   toggleLike: (postId: string, viewerId: string) => Promise<void>;
   addComment: (input: AddCommentInput) => Promise<void>;
+  deleteComment: (postId: string, commentId: string) => Promise<void>;
+  showToast: (message: string | null) => void;
   syncAuthorProfile: (user: User) => void;
   reset: () => void;
 };
 
-// Sunucu verisi doğrudan güncel likeCount/likedByMe/commentCount döndürdüğü için passthrough.
 export function applyPostInteractions(
   post: FeedPost,
   _viewerId?: string,
@@ -77,8 +80,11 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
   loadingMore: false,
   refreshing: false,
   error: null,
+  toastMessage: null,
   likedByUser: {},
   addedComments: {},
+
+  showToast: (toastMessage) => set({ toastMessage }),
 
   loadFeed: async (viewerId, options) => {
     const isRefresh = Boolean(options?.refresh);
@@ -166,7 +172,89 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
     set((state) => ({
       basePosts: [post, ...state.basePosts.filter((p) => p.id !== post.id)],
       postsById: { ...state.postsById, [post.id]: post },
+      toastMessage: 'Gönderin paylaşıldı',
     }));
+  },
+
+  updatePost: async (postId, updates) => {
+    const existing = get().postsById[postId] ?? get().basePosts.find((p) => p.id === postId);
+    if (!existing) throw new Error('Gönderi bulunamadı.');
+
+    const prevCaption = existing.caption;
+    const prevQuestion = existing.question;
+    const nextCaption = updates.caption.trim();
+    const nextQuestion = updates.question?.trim() || undefined;
+
+    // İyimser güncelleme
+    set((state) =>
+      patchPostInState(state, postId, (p) => ({
+        ...p,
+        caption: nextCaption,
+        question: nextQuestion,
+      })),
+    );
+
+    try {
+      const saved = await postService.updatePost({
+        postId,
+        type: existing.type,
+        caption: nextCaption,
+        question: nextQuestion,
+      });
+      set((state) => ({
+        ...patchPostInState(state, postId, (p) => ({
+          ...p,
+          caption: saved.caption,
+          question: saved.question,
+        })),
+        toastMessage: 'Gönderi güncellendi',
+      }));
+    } catch (err) {
+      // Hata durumunda geri al (rollback)
+      set((state) =>
+        patchPostInState(state, postId, (p) => ({
+          ...p,
+          caption: prevCaption,
+          question: prevQuestion,
+        })),
+      );
+      throw err;
+    }
+  },
+
+  deletePost: async (postId) => {
+    const stateBefore = get();
+    const existing =
+      stateBefore.postsById[postId] ?? stateBefore.basePosts.find((p) => p.id === postId);
+    const prevBasePosts = stateBefore.basePosts;
+    const prevPostsById = stateBefore.postsById;
+    const prevComments = stateBefore.baseCommentsByPost;
+
+    // İyimser silme
+    set((state) => {
+      const nextById = { ...state.postsById };
+      delete nextById[postId];
+      const nextComments = { ...state.baseCommentsByPost };
+      delete nextComments[postId];
+      return {
+        basePosts: state.basePosts.filter((p) => p.id !== postId),
+        postsById: nextById,
+        baseCommentsByPost: nextComments,
+      };
+    });
+
+    try {
+      await postService.deletePost(postId, existing?.imagePaths);
+      set({ toastMessage: 'Gönderi silindi' });
+    } catch (err) {
+      // Hata durumunda geri al (rollback)
+      set({
+        basePosts: prevBasePosts,
+        postsById: prevPostsById,
+        baseCommentsByPost: prevComments,
+      });
+      throw err;
+    }
   },
 
   toggleLike: async (postId, viewerId) => {
@@ -178,7 +266,6 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
     const nextLiked = !prevLiked;
     const nextCount = Math.max(0, prevCount + (nextLiked ? 1 : -1));
 
-    // İyimser güncelleme
     set((state) =>
       patchPostInState(state, postId, (p) => ({
         ...p,
@@ -190,7 +277,6 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
     try {
       await postService.toggleLike(postId, viewerId, nextLiked);
     } catch (err) {
-      // Sunucu hatasında geri al (rollback)
       set((state) =>
         patchPostInState(state, postId, (p) => ({
           ...p,
@@ -217,7 +303,6 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
       createdAt: new Date().toISOString(),
     };
 
-    // İyimser güncelleme
     set((state) => ({
       ...patchPostInState(state, input.postId, (p) => ({
         ...p,
@@ -240,7 +325,6 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
         },
       }));
     } catch (err) {
-      // Sunucu hatasında iyimser yorumu ve sayacı geri al
       set((state) => ({
         ...patchPostInState(state, input.postId, (p) => ({
           ...p,
@@ -251,6 +335,39 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
           [input.postId]: (state.baseCommentsByPost[input.postId] ?? []).filter(
             (c) => c.id !== tempId,
           ),
+        },
+      }));
+      throw err;
+    }
+  },
+
+  deleteComment: async (postId, commentId) => {
+    const prevList = get().baseCommentsByPost[postId] ?? [];
+
+    // İyimser silme
+    set((state) => ({
+      ...patchPostInState(state, postId, (p) => ({
+        ...p,
+        commentCount: Math.max(0, p.commentCount - 1),
+      })),
+      baseCommentsByPost: {
+        ...state.baseCommentsByPost,
+        [postId]: (state.baseCommentsByPost[postId] ?? []).filter((c) => c.id !== commentId),
+      },
+    }));
+
+    try {
+      await postService.deleteComment(commentId);
+    } catch (err) {
+      // Hata durumunda geri al (rollback)
+      set((state) => ({
+        ...patchPostInState(state, postId, (p) => ({
+          ...p,
+          commentCount: p.commentCount + 1,
+        })),
+        baseCommentsByPost: {
+          ...state.baseCommentsByPost,
+          [postId]: prevList,
         },
       }));
       throw err;
@@ -290,5 +407,6 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
       loadingMore: false,
       refreshing: false,
       error: null,
+      toastMessage: null,
     }),
 }));

@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  Animated,
   FlatList,
   LayoutChangeEvent,
   NativeScrollEvent,
@@ -9,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { Image } from 'expo-image';
+import { Ionicons } from '@expo/vector-icons';
 import { AppText } from '@/components/ui';
 import { colors, fonts, radius, spacing } from '@/theme';
 
@@ -16,16 +18,97 @@ type Props = {
   imageUrls: string[];
   imagePaths?: string[];
   onPress?: () => void;
+  onDoubleTap?: () => void;
 };
+
+const DOUBLE_TAP_DELAY_MS = 240;
 
 // Gönderi fotoğrafları için tutarlı 4:5 (cover) görüntüleyici.
 // Birden fazla fotoğraf varsa yatay sayfalama, nokta göstergesi ve küçük sayaç gösterir.
-// Kısa ömürlü imzalı URL'ler yenilense bile expo-image önbelleği sabit Storage yolunu (cacheKey) kullanır.
-export function PostImageCarousel({ imageUrls, imagePaths, onPress }: Props) {
+// Çift dokunma ile beğeni kalp animasyonu destekler; sabit cacheKey ile titremeden yüklenir.
+export function PostImageCarousel({ imageUrls, imagePaths, onPress, onDoubleTap }: Props) {
   const [width, setWidth] = useState(0);
   const [activeIndex, setActiveIndex] = useState(0);
 
+  const lastTapRef = useRef(0);
+  const singleTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const heartScale = useRef(new Animated.Value(0)).current;
+  const heartOpacity = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    return () => {
+      if (singleTapTimerRef.current) clearTimeout(singleTapTimerRef.current);
+    };
+  }, []);
+
   if (imageUrls.length === 0) return null;
+
+  function triggerHeartBurst() {
+    heartScale.setValue(0.45);
+    heartOpacity.setValue(0.95);
+    Animated.parallel([
+      Animated.sequence([
+        Animated.spring(heartScale, {
+          toValue: 1.12,
+          friction: 4,
+          tension: 120,
+          useNativeDriver: true,
+        }),
+        Animated.timing(heartScale, {
+          toValue: 0.96,
+          duration: 140,
+          useNativeDriver: true,
+        }),
+      ]),
+      Animated.sequence([
+        Animated.delay(340),
+        Animated.timing(heartOpacity, {
+          toValue: 0,
+          duration: 240,
+          useNativeDriver: true,
+        }),
+      ]),
+    ]).start();
+  }
+
+  function handleImageTap() {
+    if (!onDoubleTap) {
+      onPress?.();
+      return;
+    }
+
+    const now = Date.now();
+    if (now - lastTapRef.current < DOUBLE_TAP_DELAY_MS) {
+      if (singleTapTimerRef.current) {
+        clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
+      lastTapRef.current = 0;
+      triggerHeartBurst();
+      onDoubleTap();
+      return;
+    }
+
+    lastTapRef.current = now;
+    if (onPress) {
+      singleTapTimerRef.current = setTimeout(() => {
+        singleTapTimerRef.current = null;
+        onPress();
+      }, DOUBLE_TAP_DELAY_MS);
+    }
+  }
+
+  const heartOverlay = (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        styles.heartOverlay,
+        { opacity: heartOpacity, transform: [{ scale: heartScale }] },
+      ]}
+    >
+      <Ionicons name="heart" size={82} color={colors.white} />
+    </Animated.View>
+  );
 
   if (imageUrls.length === 1) {
     const singleImage = (
@@ -34,14 +117,16 @@ export function PostImageCarousel({ imageUrls, imagePaths, onPress }: Props) {
           source={{ uri: imageUrls[0], cacheKey: imagePaths?.[0] }}
           style={styles.fill}
           contentFit="cover"
-          transition={220}
+          transition={200}
           cachePolicy="memory-disk"
+          recyclingKey={imagePaths?.[0] ?? imageUrls[0]}
         />
+        {heartOverlay}
       </View>
     );
 
-    return onPress ? (
-      <Pressable onPress={onPress} style={({ pressed }) => pressed && styles.pressed}>
+    return onPress || onDoubleTap ? (
+      <Pressable onPress={handleImageTap} style={({ pressed }) => pressed && styles.pressed}>
         {singleImage}
       </Pressable>
     ) : (
@@ -88,13 +173,14 @@ export function PostImageCarousel({ imageUrls, imagePaths, onPress }: Props) {
                   source={{ uri: item, cacheKey: imagePaths?.[index] }}
                   style={{ width, height }}
                   contentFit="cover"
-                  transition={200}
+                  transition={180}
                   cachePolicy="memory-disk"
+                  recyclingKey={imagePaths?.[index] ?? item}
                 />
               );
 
-              return onPress ? (
-                <Pressable onPress={onPress} style={({ pressed }) => pressed && styles.pressed}>
+              return onPress || onDoubleTap ? (
+                <Pressable onPress={handleImageTap} style={({ pressed }) => pressed && styles.pressed}>
                   {slide}
                 </Pressable>
               ) : (
@@ -103,6 +189,8 @@ export function PostImageCarousel({ imageUrls, imagePaths, onPress }: Props) {
             }}
           />
         ) : null}
+
+        {heartOverlay}
 
         {/* Sağ üstte sade fotoğraf sayacı */}
         <View pointerEvents="none" style={styles.counterBadge}>
@@ -136,7 +224,7 @@ const styles = StyleSheet.create({
     height: '100%',
   },
   pressed: {
-    opacity: 0.94,
+    opacity: 0.96,
   },
   carouselContainer: {
     width: '100%',
@@ -146,6 +234,18 @@ const styles = StyleSheet.create({
     aspectRatio: 4 / 5,
     backgroundColor: colors.beige,
     overflow: 'hidden',
+  },
+  heartOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOpacity: 0.35,
+    shadowRadius: 10,
   },
   counterBadge: {
     position: 'absolute',
