@@ -116,3 +116,30 @@ export async function prepareJpegForUpload(
     byteLength: arrayBuffer.byteLength,
   };
 }
+
+// Görselin gerçek piksel boyutlarını okur (EXIF yönlendirmesi uygulanmış hâliyle).
+export async function getImageDimensions(localUri: string): Promise<{ width: number; height: number }> {
+  const ctx = ImageManipulator.manipulate(localUri);
+  const ref = await ctx.renderAsync();
+  return { width: ref.width, height: ref.height };
+}
+
+// Story düzenleyicide kullanıcının yakınlaştırıp konumlandırdığı bölgeyi birebir kırpar.
+export async function cropImageRegion(
+  localUri: string,
+  crop: { originX: number; originY: number; width: number; height: number },
+): Promise<string> {
+  const ctx = ImageManipulator.manipulate(localUri);
+  ctx.crop({
+    originX: Math.max(0, Math.round(crop.originX)),
+    originY: Math.max(0, Math.round(crop.originY)),
+    width: Math.max(1, Math.round(crop.width)),
+    height: Math.max(1, Math.round(crop.height)),
+  });
+  const ref = await ctx.renderAsync();
+  const saved = await ref.saveAsync({
+    format: SaveFormat.JPEG,
+    compress: 0.9,
+  });
+  return saved.uri;
+}

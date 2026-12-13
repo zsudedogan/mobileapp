@@ -1,8 +1,10 @@
-import { ComponentRef, useMemo, useRef, useState } from 'react';
+import { ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Dimensions,
   KeyboardAvoidingView,
+  LayoutChangeEvent,
   PanResponder,
   Platform,
   Pressable,
@@ -32,10 +34,26 @@ import { useAuthStore } from '@/store/authStore';
 import { useStoryStore } from '@/store/storyStore';
 import { colors, fonts, radius, spacing } from '@/theme';
 import type { PollResult } from '@/types/models';
+import { cropImageRegion, getImageDimensions } from '@/utils/imageUpload';
+
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 3.5;
+
+function clamp(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val));
+}
+
+function getTouchDistance(
+  t1: { pageX: number; pageY: number },
+  t2: { pageX: number; pageY: number },
+): number {
+  return Math.hypot(t2.pageX - t1.pageX, t2.pageY - t1.pageY);
+}
 
 // Instagram tarzı tam ekran Story kamerası:
 // Home'dan sol kenardan sağa kaydırarak (veya kamera ikonuyla) açılır.
-// Fotoğraf çek / galeriden seç → üst yazı + isteğe bağlı anket ekle → doğrudan Story paylaş.
+// Fotoğraf çek / galeriden seç → iki parmakla yakınlaştır & sürükleyerek kadrajla →
+// üst yazı + isteğe bağlı anket ekle → tam görünen kadrajla Story paylaş.
 export default function StoryCameraScreen() {
   const user = useAuthStore((s) => s.user);
   const loadRings = useStoryStore((s) => s.loadRings);
@@ -48,6 +66,17 @@ export default function StoryCameraScreen() {
 
   // Çekilen / seçilen fotoğraf ve story düzenleme durumu
   const [capturedUri, setCapturedUri] = useState<string | null>(null);
+  const [imgSize, setImgSize] = useState<{ width: number; height: number } | null>(null);
+  const [stageSize, setStageSize] = useState(() => {
+    const win = Dimensions.get('window');
+    return { width: win.width, height: win.height };
+  });
+
+  // Fotoğraf yakınlaştırma (pinch) ve konumlandırma (pan) durumu
+  const [zoom, setZoom] = useState(1);
+  const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const [hasInteractedWithPhoto, setHasInteractedWithPhoto] = useState(false);
+
   const [overlayText, setOverlayText] = useState('');
   const [editingText, setEditingText] = useState(false);
   const [includePoll, setIncludePoll] = useState(false);
@@ -58,6 +87,206 @@ export default function StoryCameraScreen() {
 
   const cameraRef = useRef<ComponentRef<typeof CameraView>>(null);
   const submittingRef = useRef(false);
+
+  // Jest hesaplamaları için güncel ref'ler
+  const zoomRef = useRef(1);
+  const offsetRef = useRef({ x: 0, y: 0 });
+  const baseDimsRef = useRef({ baseW: stageSize.width, baseH: stageSize.height, baseScale: 1 });
+  const stageRef = useRef(stageSize);
+  stageRef.current = stageSize;
+
+  const gestureStartRef = useRef<{
+    mode: 'none' | 'pan' | 'pinch';
+    startZoom: number;
+    startOffset: { x: number; y: number };
+    startDist: number;
+    startCenter: { x: number; y: number };
+  }>({
+    mode: 'none',
+    startZoom: 1,
+    startOffset: { x: 0, y: 0 },
+    startDist: 1,
+    startCenter: { x: 0, y: 0 },
+  });
+
+  // Fotoğraf seçilince gerçek piksel boyutlarını oku ve kadrajı sıfırla
+  useEffect(() => {
+    let active = true;
+    zoomRef.current = 1;
+    offsetRef.current = { x: 0, y: 0 };
+    setZoom(1);
+    setOffset({ x: 0, y: 0 });
+    setHasInteractedWithPhoto(false);
+
+    if (!capturedUri) {
+      setImgSize(null);
+      return;
+    }
+
+    getImageDimensions(capturedUri)
+      .then((dims) => {
+        if (active && dims.width > 0 && dims.height > 0) {
+          setImgSize(dims);
+        }
+      })
+      .catch(() => {
+        if (active) setImgSize(null);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [capturedUri]);
+
+  // Ekranı kaplayan 1.0x başlangıç boyutlarını hesapla
+  const baseDims = useMemo(() => {
+    const viewW = Math.max(1, stageSize.width);
+    const viewH = Math.max(1, stageSize.height);
+    if (!imgSize) {
+      return { baseW: viewW, baseH: viewH, baseScale: 1 };
+    }
+    const baseScale = Math.max(viewW / imgSize.width, viewH / imgSize.height);
+    return {
+      baseW: imgSize.width * baseScale,
+      baseH: imgSize.height * baseScale,
+      baseScale,
+    };
+  }, [imgSize, stageSize.width, stageSize.height]);
+
+  baseDimsRef.current = baseDims;
+
+  const clampOffset = useCallback((x: number, y: number, targetZoom: number) => {
+    const { baseW, baseH } = baseDimsRef.current;
+    const { width: viewW, height: viewH } = stageRef.current;
+    const maxX = Math.max(0, (baseW * targetZoom - viewW) / 2);
+    const maxY = Math.max(0, (baseH * targetZoom - viewH) / 2);
+    return {
+      x: clamp(x, -maxX, maxX),
+      y: clamp(y, -maxY, maxY),
+    };
+  }, []);
+
+  const resetPhotoTransform = useCallback(() => {
+    zoomRef.current = 1;
+    offsetRef.current = { x: 0, y: 0 };
+    setZoom(1);
+    setOffset({ x: 0, y: 0 });
+  }, []);
+
+  const handleStageLayout = useCallback((e: LayoutChangeEvent) => {
+    const { width, height } = e.nativeEvent.layout;
+    if (width > 0 && height > 0) {
+      setStageSize({ width, height });
+    }
+  }, []);
+
+  // Fotoğraf üzerinde tek parmak sürükleme (pan) + iki parmak büyüt/küçült (pinch-to-zoom)
+  const photoGestureResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => !editingText && !editingPoll,
+        onMoveShouldSetPanResponder: (evt, g) =>
+          !editingText &&
+          !editingPoll &&
+          (evt.nativeEvent.touches.length >= 2 || Math.hypot(g.dx, g.dy) > 3),
+        onPanResponderGrant: (evt) => {
+          const touches = evt.nativeEvent.touches;
+          if (touches.length >= 2) {
+            const dist = Math.max(1, getTouchDistance(touches[0], touches[1]));
+            gestureStartRef.current = {
+              mode: 'pinch',
+              startZoom: zoomRef.current,
+              startOffset: { ...offsetRef.current },
+              startDist: dist,
+              startCenter: {
+                x: (touches[0].pageX + touches[1].pageX) / 2,
+                y: (touches[0].pageY + touches[1].pageY) / 2,
+              },
+            };
+          } else if (touches.length === 1) {
+            gestureStartRef.current = {
+              mode: 'pan',
+              startZoom: zoomRef.current,
+              startOffset: { ...offsetRef.current },
+              startDist: 1,
+              startCenter: { x: touches[0].pageX, y: touches[0].pageY },
+            };
+          }
+        },
+        onPanResponderMove: (evt) => {
+          const touches = evt.nativeEvent.touches;
+          if (touches.length >= 2) {
+            const dist = Math.max(1, getTouchDistance(touches[0], touches[1]));
+            const center = {
+              x: (touches[0].pageX + touches[1].pageX) / 2,
+              y: (touches[0].pageY + touches[1].pageY) / 2,
+            };
+
+            // Tek parmaktan iki parmağa yeni geçildiyse başlangıcı sıfırla (zıplama olmasın)
+            if (gestureStartRef.current.mode !== 'pinch') {
+              gestureStartRef.current = {
+                mode: 'pinch',
+                startZoom: zoomRef.current,
+                startOffset: { ...offsetRef.current },
+                startDist: dist,
+                startCenter: center,
+              };
+              return;
+            }
+
+            const ratio = dist / gestureStartRef.current.startDist;
+            const nextZoom = clamp(gestureStartRef.current.startZoom * ratio, MIN_ZOOM, MAX_ZOOM);
+            const panDx = center.x - gestureStartRef.current.startCenter.x;
+            const panDy = center.y - gestureStartRef.current.startCenter.y;
+            const nextOffset = clampOffset(
+              gestureStartRef.current.startOffset.x + panDx,
+              gestureStartRef.current.startOffset.y + panDy,
+              nextZoom,
+            );
+
+            zoomRef.current = nextZoom;
+            offsetRef.current = nextOffset;
+            setZoom(nextZoom);
+            setOffset(nextOffset);
+            setHasInteractedWithPhoto(true);
+          } else if (touches.length === 1) {
+            const point = { x: touches[0].pageX, y: touches[0].pageY };
+            // İki parmaktan tek parmağa yeni düşüldüyse başlangıcı sıfırla
+            if (gestureStartRef.current.mode !== 'pan') {
+              gestureStartRef.current = {
+                mode: 'pan',
+                startZoom: zoomRef.current,
+                startOffset: { ...offsetRef.current },
+                startDist: 1,
+                startCenter: point,
+              };
+              return;
+            }
+
+            const dx = point.x - gestureStartRef.current.startCenter.x;
+            const dy = point.y - gestureStartRef.current.startCenter.y;
+            const nextOffset = clampOffset(
+              gestureStartRef.current.startOffset.x + dx,
+              gestureStartRef.current.startOffset.y + dy,
+              zoomRef.current,
+            );
+
+            offsetRef.current = nextOffset;
+            setOffset(nextOffset);
+            if (Math.hypot(dx, dy) > 6) {
+              setHasInteractedWithPhoto(true);
+            }
+          }
+        },
+        onPanResponderRelease: () => {
+          gestureStartRef.current.mode = 'none';
+        },
+        onPanResponderTerminate: () => {
+          gestureStartRef.current.mode = 'none';
+        },
+      }),
+    [editingText, editingPoll, clampOffset],
+  );
 
   // Kamerada sola kaydırarak Home'a dönüş (Instagram hissi)
   const swipeCloseResponder = useMemo(
@@ -189,9 +418,38 @@ export default function StoryCameraScreen() {
     submittingRef.current = true;
     setSubmitting(true);
     try {
+      // Kullanıcı fotoğrafı büyütüp/sürüklediyse tam ekranda gördüğü kadrajı kırpıp paylaş!
+      let finalUri = capturedUri;
+      const isAdjusted =
+        zoomRef.current > 1.01 ||
+        Math.abs(offsetRef.current.x) > 2 ||
+        Math.abs(offsetRef.current.y) > 2;
+
+      if (imgSize && isAdjusted) {
+        const viewW = stageRef.current.width;
+        const viewH = stageRef.current.height;
+        const totalScale = baseDimsRef.current.baseScale * zoomRef.current;
+        const dispW = baseDimsRef.current.baseW * zoomRef.current;
+        const dispH = baseDimsRef.current.baseH * zoomRef.current;
+        const imgLeft = (viewW - dispW) / 2 + offsetRef.current.x;
+        const imgTop = (viewH - dispH) / 2 + offsetRef.current.y;
+
+        const originX = clamp(Math.round(-imgLeft / totalScale), 0, imgSize.width - 1);
+        const originY = clamp(Math.round(-imgTop / totalScale), 0, imgSize.height - 1);
+        const cropW = clamp(Math.round(viewW / totalScale), 1, imgSize.width - originX);
+        const cropH = clamp(Math.round(viewH / totalScale), 1, imgSize.height - originY);
+
+        finalUri = await cropImageRegion(capturedUri, {
+          originX,
+          originY,
+          width: cropW,
+          height: cropH,
+        });
+      }
+
       await storyService.createStory({
         authorId: user.id,
-        imageUri: capturedUri,
+        imageUri: finalUri,
         overlayText: trimmedOverlay || undefined,
         poll: pollPayload,
       });
@@ -211,6 +469,7 @@ export default function StoryCameraScreen() {
 
   // ── 1) Çekilen / seçilen fotoğrafın anında Story düzenleme & paylaşım görünümü ──
   if (capturedUri) {
+    const isAdjusted = zoom > 1.01 || Math.abs(offset.x) > 2 || Math.abs(offset.y) > 2;
     const previewPoll: PollResult | null = includePoll
       ? {
           pollId: 'cam_preview',
@@ -228,16 +487,33 @@ export default function StoryCameraScreen() {
       : null;
 
     return (
-      <View style={styles.root}>
+      <View style={styles.root} onLayout={handleStageLayout}>
         <StatusBar barStyle="light-content" />
-        <Image source={{ uri: capturedUri }} style={StyleSheet.absoluteFill} contentFit="cover" />
+
+        {/* Yakınlaştırılabilir ve sürüklenebilir fotoğraf katmanı */}
+        <View style={styles.photoStage} {...photoGestureResponder.panHandlers}>
+          <Image
+            source={{ uri: capturedUri }}
+            style={{
+              width: baseDims.baseW,
+              height: baseDims.baseH,
+              transform: [
+                { translateX: offset.x },
+                { translateY: offset.y },
+                { scale: zoom },
+              ],
+            }}
+            contentFit="cover"
+          />
+        </View>
 
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={styles.flex}
+          pointerEvents="box-none"
         >
           {/* Üst düzenleme araçları */}
-          <SafeAreaView edges={['top']} style={styles.topOverlay}>
+          <SafeAreaView edges={['top']} style={styles.topOverlay} pointerEvents="box-none">
             <Pressable
               onPress={handleRetake}
               disabled={submitting}
@@ -250,6 +526,18 @@ export default function StoryCameraScreen() {
             </Pressable>
 
             <View style={styles.editorTools}>
+              {isAdjusted ? (
+                <Pressable
+                  onPress={resetPhotoTransform}
+                  disabled={submitting}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [styles.toolPill, pressed && { opacity: 0.78 }]}
+                >
+                  <Ionicons name="contract-outline" size={15} color={colors.white} />
+                  <AppText variant="caption" style={styles.toolPillText}>Sıfırla</AppText>
+                </Pressable>
+              ) : null}
+
               <Pressable
                 onPress={() => {
                   setEditingPoll(false);
@@ -284,6 +572,18 @@ export default function StoryCameraScreen() {
               </Pressable>
             </View>
           </SafeAreaView>
+
+          {/* İlk açılışta küçük jest ipucu (hareket ettirince kaybolur) */}
+          {!hasInteractedWithPhoto && !editingText && !editingPoll ? (
+            <View pointerEvents="none" style={styles.hintWrap}>
+              <View style={styles.hintPill}>
+                <Ionicons name="move-outline" size={13} color={colors.cream} />
+                <AppText variant="caption" style={styles.hintText}>
+                  İki parmakla büyüt · Sürükleyerek konumla
+                </AppText>
+              </View>
+            </View>
+          ) : null}
 
           {/* Orta alan: metin girişi veya anket formu veya canlı önizleme */}
           <View style={styles.previewMiddle} pointerEvents="box-none">
@@ -398,7 +698,7 @@ export default function StoryCameraScreen() {
           </View>
 
           {/* Alt paylaş çubuğu */}
-          <SafeAreaView edges={['bottom']} style={styles.publishFooter}>
+          <SafeAreaView edges={['bottom']} style={styles.publishFooter} pointerEvents="box-none">
             <Pressable
               onPress={handlePublishStory}
               disabled={submitting}
@@ -556,6 +856,17 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: colors.black,
+    overflow: 'hidden',
+  },
+  photoStage: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
   },
   flex: {
     flex: 1,
@@ -592,6 +903,24 @@ const styles = StyleSheet.create({
     fontFamily: fonts.bodyMedium,
     fontSize: 11,
     letterSpacing: 1.5,
+  },
+  hintWrap: {
+    alignItems: 'center',
+    marginTop: spacing.xs,
+  },
+  hintPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: radius.pill,
+    backgroundColor: 'rgba(17, 17, 17, 0.52)',
+  },
+  hintText: {
+    color: colors.cream,
+    fontSize: 11,
+    lineHeight: 15,
   },
   cameraFooter: {
     position: 'absolute',
@@ -640,7 +969,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 14,
+    paddingHorizontal: 13,
     height: 38,
     borderRadius: radius.pill,
     backgroundColor: 'rgba(17, 17, 17, 0.52)',
