@@ -26,7 +26,9 @@ create table if not exists public.profiles (
 create unique index if not exists profiles_username_lower_uidx
   on public.profiles (lower(username));
 
--- 2) Row Level Security (RLS) etkinleştir
+-- 2) Row Level Security (RLS) ve rol izinlerini etkinleştir
+grant usage on schema public to anon, authenticated;
+grant select, update on public.profiles to authenticated;
 alter table public.profiles enable row level security;
 
 -- Giriş yapmış kullanıcılar profilleri okuyabilir (avatar, ad, @kullanıcıadı, gizli etiketi).

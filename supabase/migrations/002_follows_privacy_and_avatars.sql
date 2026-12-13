@@ -218,7 +218,10 @@ create trigger trg_profiles_auto_approve_on_public
   for each row
   execute function public.auto_approve_pending_follows_on_public();
 
--- 5) Follows RLS politikaları
+-- 5) Follows RLS politikaları ve tablo izinleri
+grant usage on schema public to anon, authenticated;
+grant select, update on public.profiles to authenticated;
+grant select, insert, update, delete on public.follows to authenticated;
 alter table public.follows enable row level security;
 
 -- Kendi gönderdiğin veya sana gelen kayıtları her zaman görürsün.
