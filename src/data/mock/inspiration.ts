@@ -1,14 +1,9 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// DEMO İLHAM GÖRSELLERİ (PINTEREST İÇERİĞİ DEĞİLDİR)
-// Telif ve erişilebilirlik sorunu çıkarmayan, sabit seed'li picsum.photos
-// yer tutucu görselleri kullanılır. Farklı en-boy oranları (aspectRatio)
-// sayesinde 2 sütunlu masonry düzeni gerçek oran farklılıklarıyla görünür.
-//
-// KENDİ GÖRSELLERİNİ EKLEMEK İÇİN:
-// Aşağıdaki `buildDemoImageUrl` fonksiyonunu veya `FIXED_TOPIC_SEEDS` /
-// `DEMO_ASPECT_RATIOS` listelerini kendi izinli görsel URL'lerinle
-// değiştirebilirsin; gerçek bir görsel API'sine geçerken ise yalnızca
-// `src/services/inspirationService.ts` içine yeni bir InspirationProvider eklenir.
+// DEMO YEDEK İLHAM GÖRSELLERİ (PINTEREST İÇERİĞİ DEĞİLDİR)
+// Birincil kaynak olarak Stilo topluluğundaki gerçek açık kombin paylaşımları
+// kullanılır. Yalnızca çevrimdışı veya henüz gönderi bulunmayan durumlarda
+// aşağıdaki sabit seed'li demo yer tutuculara düşülür ve arayüzde "Demo"
+// etiketiyle açıkça belirtilir.
 // ─────────────────────────────────────────────────────────────────────────────
 
 export type DemoInspirationSeedItem = {
@@ -16,10 +11,11 @@ export type DemoInspirationSeedItem = {
   imageUrl: string;
   aspectRatio: number;
   title: string;
+  credit: string;
+  isDemo: true;
 };
 
-// Masonry düzeninde doğal yükseklik çeşitliliği için 7 farklı oran (genişlik / yükseklik)
-const DEMO_ASPECT_RATIOS = [0.72, 0.92, 0.66, 1.05, 0.78, 0.85, 0.68];
+const DEMO_ASPECT_RATIOS = [0.72, 0.92, 0.66, 1.0, 0.78, 0.86];
 
 const STYLE_NOTES = [
   'Nötr tonlarda sade silüet',
@@ -28,7 +24,6 @@ const STYLE_NOTES = [
   'Akşam stiline zarif geçiş',
   'Kapsül gardırop uyumu',
   'Minimal aksesuar dengesi',
-  'Zamansız sonbahar paleti',
 ];
 
 function slugifyTopic(topic: string): string {
@@ -55,9 +50,11 @@ export function getDemoItemsForTopic(topic: string): DemoInspirationSeedItem[] {
   const baseLabel = topic.replace(/\s+kombinleri$/i, '').trim();
 
   return DEMO_ASPECT_RATIOS.map((aspectRatio, idx) => ({
-    id: `insp_${slug}_${idx + 1}`,
+    id: `insp_demo_${slug}_${idx + 1}`,
     imageUrl: buildDemoImageUrl(`stilo-insp-${slug}-${idx + 1}`, aspectRatio),
     aspectRatio,
     title: `${baseLabel} · ${STYLE_NOTES[idx % STYLE_NOTES.length]}`,
+    credit: 'Örnek görsel (demo)',
+    isDemo: true,
   }));
 }

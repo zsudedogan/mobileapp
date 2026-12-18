@@ -7,6 +7,7 @@ import {
   View,
 } from 'react-native';
 import { Image } from 'expo-image';
+import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { MasonryGrid } from '@/components/inspiration/MasonryGrid';
@@ -16,12 +17,15 @@ import {
   InspirationSection as InspirationSectionData,
   inspirationService,
 } from '@/services/inspirationService';
+import { useAuthStore } from '@/store/authStore';
 import { colors, fonts, radius, spacing } from '@/theme';
 import type { PostType } from '@/types/models';
 
 type Props = {
   queryText: string;
-  postType: PostType;
+  postType?: PostType;
+  excludePostId?: string;
+  heading?: string;
 };
 
 type LoadState =
@@ -29,9 +33,15 @@ type LoadState =
   | { status: 'error' }
   | { status: 'ready'; sections: InspirationSectionData[] };
 
-// Gönderi detayında soru türündeki gönderiler için "İlham" öneri bölümü.
-// Yatay başlık çipleri + 2 sütunlu masonry ızgara + tam ekran önizleme modalı.
-export function InspirationSection({ queryText, postType }: Props) {
+// Gönderi detayında (ve isteğe bağlı stilist yanıtı altında) "İlham" öneri bölümü.
+// Yatay konu çipleri + 2 sütunlu masonry ızgara + tam ekran önizleme ve kaynak atfı.
+export function InspirationSection({
+  queryText,
+  postType,
+  excludePostId,
+  heading = 'Kombin İlhamı',
+}: Props) {
+  const viewerId = useAuthStore((s) => s.user?.id);
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [previewItem, setPreviewItem] = useState<InspirationItem | null>(null);
@@ -42,13 +52,15 @@ export function InspirationSection({ queryText, postType }: Props) {
       const sections = await inspirationService.getInspiration({
         text: queryText,
         postType,
+        excludePostId,
+        viewerId,
       });
       setState({ status: 'ready', sections });
       setSelectedId(sections[0]?.id ?? null);
     } catch {
       setState({ status: 'error' });
     }
-  }, [queryText, postType]);
+  }, [queryText, postType, excludePostId, viewerId]);
 
   useEffect(() => {
     loadInspiration();
@@ -59,12 +71,21 @@ export function InspirationSection({ queryText, postType }: Props) {
     return state.sections.find((s) => s.id === selectedId) ?? state.sections[0] ?? null;
   }, [state, selectedId]);
 
+  const isDemoSource = activeSection?.source === 'demo';
+
   return (
     <View style={styles.container}>
       <View style={styles.headerRow}>
-        <AppText variant="heading">İlham</AppText>
-        <View style={styles.demoTag}>
-          <AppText variant="caption" style={styles.demoTagText}>Demo</AppText>
+        <AppText variant="heading">{heading}</AppText>
+        <View style={styles.sourceTag}>
+          <Ionicons
+            name={isDemoSource ? 'construct-outline' : 'sparkles-outline'}
+            size={11}
+            color={colors.brown}
+          />
+          <AppText variant="caption" style={styles.sourceTagText}>
+            {isDemoSource ? 'Demo' : 'Stilo Seçkisi'}
+          </AppText>
         </View>
       </View>
 
@@ -146,10 +167,12 @@ export function InspirationSection({ queryText, postType }: Props) {
       )}
 
       <AppText variant="caption" muted style={styles.disclaimer}>
-        Örnek ilham görselleri (demo). Gerçek Pinterest bağlantısı yok.
+        {isDemoSource
+          ? 'Örnek ilham görselleri (demo). Pinterest bağlantısı yoktur.'
+          : 'Görseller Stilo topluluk kombin seçkisinden derlenir. Pinterest bağlantısı yoktur.'}
       </AppText>
 
-      {/* Tam ekran görsel önizleme (yalnızca kapatma ve başlık; kaydetme/paylaşma yok) */}
+      {/* Tam ekran görsel önizleme + kaynak atfı + varsa gönderiye git */}
       <Modal
         visible={previewItem !== null}
         transparent
@@ -174,10 +197,11 @@ export function InspirationSection({ queryText, postType }: Props) {
             {previewItem ? (
               <View style={styles.modalBody}>
                 <Image
-                  source={{ uri: previewItem.imageUrl }}
+                  source={{ uri: previewItem.imageUrl, cacheKey: previewItem.cacheKey }}
                   style={styles.modalImage}
                   contentFit="contain"
                   transition={160}
+                  cachePolicy="memory-disk"
                 />
                 <View style={styles.modalCaptionBlock}>
                   {previewItem.title ? (
@@ -186,8 +210,25 @@ export function InspirationSection({ queryText, postType }: Props) {
                     </AppText>
                   ) : null}
                   <AppText variant="caption" style={styles.modalSub}>
-                    Örnek ilham görseli (demo)
+                    {previewItem.credit ?? 'Örnek ilham görseli (demo)'}
                   </AppText>
+
+                  {previewItem.sourcePostId ? (
+                    <Pressable
+                      onPress={() => {
+                        const targetId = previewItem.sourcePostId!;
+                        setPreviewItem(null);
+                        router.push({ pathname: '/post/[id]', params: { id: targetId } });
+                      }}
+                      accessibilityRole="button"
+                      style={({ pressed }) => [styles.viewPostBtn, pressed && { opacity: 0.8 }]}
+                    >
+                      <AppText variant="caption" style={styles.viewPostBtnText}>
+                        Kombini incele
+                      </AppText>
+                      <Ionicons name="arrow-forward" size={14} color={colors.black} />
+                    </Pressable>
+                  ) : null}
                 </View>
               </View>
             ) : null}
@@ -210,13 +251,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  demoTag: {
+  sourceTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     paddingHorizontal: 10,
     paddingVertical: 3,
     borderRadius: radius.pill,
     backgroundColor: colors.beige,
   },
-  demoTagText: {
+  sourceTagText: {
     fontSize: 11,
     lineHeight: 15,
     fontFamily: fonts.bodyMedium,
@@ -332,7 +376,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
   },
   modalCaptionBlock: {
-    gap: 4,
+    gap: 6,
     alignItems: 'center',
   },
   modalTitle: {
@@ -343,5 +387,20 @@ const styles = StyleSheet.create({
   modalSub: {
     color: 'rgba(255, 255, 255, 0.7)',
     fontSize: 12,
+  },
+  viewPostBtn: {
+    marginTop: spacing.xs,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: radius.pill,
+    backgroundColor: colors.cream,
+  },
+  viewPostBtnText: {
+    fontFamily: fonts.bodyMedium,
+    color: colors.black,
+    fontSize: 13,
   },
 });

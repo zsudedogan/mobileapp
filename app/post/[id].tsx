@@ -254,6 +254,7 @@ export default function PostDetailScreen() {
                 <InspirationSection
                   queryText={`${post.question ?? ''} ${post.caption}`}
                   postType={post.type}
+                  excludePostId={post.id}
                 />
               ) : null}
             </ScrollView>
