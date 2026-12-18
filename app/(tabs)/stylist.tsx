@@ -15,8 +15,14 @@ import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { InspirationSection } from '@/components/inspiration';
 import { AppText, Button } from '@/components/ui';
-import { STYLIST_PHOTO_SAMPLE_QUESTIONS, STYLIST_SAMPLE_QUESTIONS } from '@/config/ai';
+import {
+  ACTIVE_STYLIST_PROVIDER,
+  STYLIST_PHOTO_SAMPLE_QUESTIONS,
+  STYLIST_SAMPLE_QUESTIONS,
+  STYLIST_WEATHER_PROMPT,
+} from '@/config/ai';
 import { StylistMessage, useStylistStore } from '@/store/stylistStore';
 import { colors, fonts, radius, spacing } from '@/theme';
 
@@ -25,6 +31,7 @@ const MAX_INPUT_LENGTH = 1000;
 export default function StylistScreen() {
   const messages = useStylistStore((s) => s.messages);
   const draftInput = useStylistStore((s) => s.draftInput);
+  const draftPostId = useStylistStore((s) => s.draftPostId);
   const draftImageUri = useStylistStore((s) => s.draftImageUri);
   const sending = useStylistStore((s) => s.sending);
   const providerMode = useStylistStore((s) => s.providerMode);
@@ -40,15 +47,17 @@ export default function StylistScreen() {
   const clearHistory = useStylistStore((s) => s.clearHistory);
 
   const [consentModalVisible, setConsentModalVisible] = useState(false);
+  const [expandedInspirationMsgId, setExpandedInspirationMsgId] = useState<string | null>(null);
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
   const isRemote = providerMode === 'remote';
+  const canSwitchToRemote = ACTIVE_STYLIST_PROVIDER === 'remote';
 
   useEffect(() => {
     if (messages.length > 0 || sending || error) {
       const timer = setTimeout(() => {
         scrollRef.current?.scrollToEnd({ animated: true });
-      }, 60);
+      }, 70);
       return () => clearTimeout(timer);
     }
   }, [messages.length, sending, error]);
@@ -116,7 +125,7 @@ export default function StylistScreen() {
   function openPhotoSourceChooser() {
     Alert.alert(
       'Kombin fotoğrafı ekle',
-      'Analiz için tek bir fotoğraf seçebilirsin.',
+      'Kombin soruna eşlik edecek bir fotoğraf seçebilirsin.',
       [
         { text: 'Galeriden seç', onPress: pickFromGallery },
         { text: 'Kamerayla çek', onPress: takePhotoWithCamera },
@@ -127,33 +136,10 @@ export default function StylistScreen() {
 
   function handlePressAddPhoto() {
     if (sending) return;
-    if (!isRemote) {
-      Alert.alert(
-        'Yapay zekâ modu gerekli',
-        'Fotoğraf analizi yalnızca yapay zekâ modunda çalışır. Yapay zekâ moduna geçmek ister misin?',
-        [
-          { text: 'Vazgeç', style: 'cancel' },
-          {
-            text: 'Yapay zekâya geç',
-            onPress: () => {
-              setProviderMode('remote');
-              if (!photoConsentGranted) {
-                setConsentModalVisible(true);
-              } else {
-                openPhotoSourceChooser();
-              }
-            },
-          },
-        ],
-      );
-      return;
-    }
-
-    if (!photoConsentGranted) {
+    if (isRemote && !photoConsentGranted) {
       setConsentModalVisible(true);
       return;
     }
-
     openPhotoSourceChooser();
   }
 
@@ -188,7 +174,10 @@ export default function StylistScreen() {
         {
           text: 'Temizle',
           style: 'destructive',
-          onPress: () => clearHistory(),
+          onPress: () => {
+            setExpandedInspirationMsgId(null);
+            clearHistory();
+          },
         },
       ],
     );
@@ -238,16 +227,18 @@ export default function StylistScreen() {
         <View style={styles.demoBanner}>
           <Ionicons name="information-circle-outline" size={16} color={colors.brown} style={{ marginTop: 1 }} />
           <AppText variant="caption" muted style={styles.bannerText}>
-            Demo: yanıtlar hazır stil kurallarına dayanır, yapay zekâ bağlantısı kapalı.
+            Stil rehberi (demo): hazır stil kuralları ve canlı hava durumu verisiyle çalışır.
           </AppText>
-          <Pressable
-            onPress={() => setProviderMode('remote')}
-            hitSlop={6}
-            accessibilityRole="button"
-            style={({ pressed }) => [styles.switchBackPill, pressed && { opacity: 0.75 }]}
-          >
-            <AppText variant="caption" style={styles.switchBackText}>AI’a dön</AppText>
-          </Pressable>
+          {canSwitchToRemote ? (
+            <Pressable
+              onPress={() => setProviderMode('remote')}
+              hitSlop={6}
+              accessibilityRole="button"
+              style={({ pressed }) => [styles.switchBackPill, pressed && { opacity: 0.75 }]}
+            >
+              <AppText variant="caption" style={styles.switchBackText}>AI’a dön</AppText>
+            </Pressable>
+          ) : null}
         </View>
       )}
 
@@ -271,25 +262,40 @@ export default function StylistScreen() {
                   Bugün ne kombinliyoruz?
                 </AppText>
                 <AppText variant="caption" muted style={styles.welcomeSubtitle}>
-                  Parça kombinleme, ayakkabı, aksesuar, renk uyumu veya bugünkü hava durumuna göre giyim için sorabilir; istersen kombin fotoğrafını ekleyebilirsin.
+                  Parça kombinleme, ayakkabı, aksesuar, renk uyumu, ortam seçimi veya bugünkü hava durumuna göre giyim için sorabilirsin.
                 </AppText>
               </View>
 
               <View style={styles.sampleSection}>
-                <AppText variant="caption" muted>Örnek sorular</AppText>
+                <AppText variant="caption" muted>Hızlı başlangıç</AppText>
                 <View style={styles.sampleChips}>
-                  {STYLIST_SAMPLE_QUESTIONS.map((q) => (
-                    <Pressable
-                      key={q}
-                      onPress={() => sendMessage(q)}
-                      disabled={sending}
-                      accessibilityRole="button"
-                      style={({ pressed }) => [styles.sampleChip, pressed && { opacity: 0.75 }]}
-                    >
-                      <AppText variant="caption" style={styles.sampleChipText}>{q}</AppText>
-                      <Ionicons name="arrow-forward" size={14} color={colors.brownSoft} />
-                    </Pressable>
-                  ))}
+                  {STYLIST_SAMPLE_QUESTIONS.map((q) => {
+                    const isWeatherChip = q === STYLIST_WEATHER_PROMPT;
+                    return (
+                      <Pressable
+                        key={q}
+                        onPress={() => sendMessage(q)}
+                        disabled={sending}
+                        accessibilityRole="button"
+                        style={({ pressed }) => [
+                          styles.sampleChip,
+                          isWeatherChip && styles.sampleChipFeatured,
+                          pressed && { opacity: 0.78 },
+                        ]}
+                      >
+                        {isWeatherChip ? (
+                          <Ionicons name="partly-sunny-outline" size={17} color={colors.brown} />
+                        ) : null}
+                        <AppText
+                          variant="caption"
+                          style={[styles.sampleChipText, isWeatherChip && styles.sampleChipFeaturedText]}
+                        >
+                          {q}
+                        </AppText>
+                        <Ionicons name="arrow-forward" size={14} color={colors.brownSoft} />
+                      </Pressable>
+                    );
+                  })}
                 </View>
               </View>
             </View>
@@ -300,6 +306,10 @@ export default function StylistScreen() {
                   key={msg.id}
                   message={msg}
                   onSelectSuggestion={(suggestion) => sendMessage(suggestion)}
+                  inspirationOpen={expandedInspirationMsgId === msg.id}
+                  onToggleInspiration={() =>
+                    setExpandedInspirationMsgId((prev) => (prev === msg.id ? null : msg.id))
+                  }
                   disabled={sending}
                 />
               ))}
@@ -359,6 +369,24 @@ export default function StylistScreen() {
 
         {/* Alt yazma alanı */}
         <View style={styles.composer}>
+          {/* Gönderi detayından "Stilistten fikir al" ile gelindiyse bağlam rozeti */}
+          {draftPostId && draftInput.trim() ? (
+            <View style={styles.postContextBar}>
+              <Ionicons name="shirt-outline" size={14} color={colors.brown} />
+              <AppText variant="caption" muted style={styles.postContextText} numberOfLines={1}>
+                Gönderiden aktarıldı · İstersen düzenleyip gönder
+              </AppText>
+              <Pressable
+                onPress={() => setDraftInput('', null)}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Aktarılan soruyu temizle"
+              >
+                <Ionicons name="close-circle" size={16} color={colors.brownSoft} />
+              </Pressable>
+            </View>
+          ) : null}
+
           {/* Seçili fotoğraf önizlemesi + hızlı fotoğraflı soru çipleri */}
           {draftImageUri ? (
             <View style={styles.attachmentArea}>
@@ -381,7 +409,9 @@ export default function StylistScreen() {
                     Kombin fotoğrafı eklendi
                   </AppText>
                   <AppText variant="caption" muted style={styles.thumbHint}>
-                    Analiz için gönderilir, sunucuda saklanmaz.
+                    {isRemote
+                      ? 'Analiz için gönderilir, sunucuda saklanmaz.'
+                      : 'Fotoğraf sohbete eklenir; demo modda metin kurallarıyla öneri üretilir.'}
                   </AppText>
                 </View>
               </View>
@@ -429,7 +459,7 @@ export default function StylistScreen() {
 
             <TextInput
               value={draftInput}
-              onChangeText={(text) => setDraftInput(text)}
+              onChangeText={(text) => setDraftInput(text, draftPostId)}
               placeholder={
                 draftImageUri
                   ? 'Fotoğraf hakkında sorunu yaz…'
@@ -458,7 +488,7 @@ export default function StylistScreen() {
         </View>
       </KeyboardAvoidingView>
 
-      {/* İlk kullanım fotoğraf analizi gizlilik onayı penceresi */}
+      {/* İlk kullanım fotoğraf analizi gizlilik onayı penceresi (yalnızca uzak AI modunda) */}
       <Modal
         visible={consentModalVisible}
         transparent
@@ -502,10 +532,14 @@ export default function StylistScreen() {
 function MessageBubble({
   message,
   onSelectSuggestion,
+  inspirationOpen,
+  onToggleInspiration,
   disabled,
 }: {
   message: StylistMessage;
   onSelectSuggestion: (text: string) => void;
+  inspirationOpen: boolean;
+  onToggleInspiration: () => void;
   disabled: boolean;
 }) {
   const isUser = message.role === 'user';
@@ -535,6 +569,7 @@ function MessageBubble({
   }
 
   const isAi = message.source === 'ai';
+  const inspirationQuery = message.inspirationQuery || message.text;
 
   return (
     <View style={styles.stylistRow}>
@@ -552,7 +587,47 @@ function MessageBubble({
           </View>
         </View>
         <AppText variant="body" style={styles.stylistText}>{message.text}</AppText>
+
+        {/* Yanıt altında tek dokunuşla Stilo kombin ilhamı */}
+        <Pressable
+          onPress={onToggleInspiration}
+          accessibilityRole="button"
+          style={({ pressed }) => [
+            styles.inspirationToggleBtn,
+            inspirationOpen && styles.inspirationToggleBtnActive,
+            pressed && { opacity: 0.78 },
+          ]}
+        >
+          <Ionicons
+            name={inspirationOpen ? 'images' : 'images-outline'}
+            size={14}
+            color={inspirationOpen ? colors.white : colors.brown}
+          />
+          <AppText
+            variant="caption"
+            style={[
+              styles.inspirationToggleText,
+              inspirationOpen && styles.inspirationToggleTextActive,
+            ]}
+          >
+            {inspirationOpen ? 'İlham görsellerini gizle' : 'İlham görsellerini gör'}
+          </AppText>
+          <Ionicons
+            name={inspirationOpen ? 'chevron-up' : 'chevron-down'}
+            size={13}
+            color={inspirationOpen ? colors.white : colors.brownSoft}
+          />
+        </Pressable>
       </View>
+
+      {inspirationOpen ? (
+        <View style={styles.inlineInspirationCard}>
+          <InspirationSection
+            queryText={inspirationQuery}
+            heading="Önerilen kombin ilhamı"
+          />
+        </View>
+      ) : null}
 
       {message.suggestions && message.suggestions.length > 0 ? (
         <View style={styles.suggestionsWrap}>
@@ -709,11 +784,18 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
   },
+  sampleChipFeatured: {
+    backgroundColor: colors.beige,
+    borderColor: colors.beigeDeep,
+  },
   sampleChipText: {
     flex: 1,
     fontFamily: fonts.bodyMedium,
     color: colors.black,
     fontSize: 13,
+  },
+  sampleChipFeaturedText: {
+    color: colors.black,
   },
   messageList: {
     gap: spacing.md,
@@ -759,16 +841,17 @@ const styles = StyleSheet.create({
   stylistRow: {
     alignItems: 'flex-start',
     gap: spacing.sm,
+    width: '100%',
   },
   stylistBubble: {
-    maxWidth: '92%',
+    maxWidth: '94%',
     padding: spacing.md,
     borderRadius: radius.lg,
     borderBottomLeftRadius: radius.sm,
     backgroundColor: colors.white,
     borderWidth: 1,
     borderColor: colors.border,
-    gap: 8,
+    gap: 10,
   },
   stylistHeader: {
     flexDirection: 'row',
@@ -799,6 +882,41 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 21,
     color: colors.black,
+  },
+  inspirationToggleBtn: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    backgroundColor: colors.cream,
+    borderWidth: 1,
+    borderColor: colors.border,
+    marginTop: 2,
+  },
+  inspirationToggleBtnActive: {
+    backgroundColor: colors.black,
+    borderColor: colors.black,
+  },
+  inspirationToggleText: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontFamily: fonts.bodyMedium,
+    color: colors.brown,
+  },
+  inspirationToggleTextActive: {
+    color: colors.white,
+  },
+  inlineInspirationCard: {
+    width: '100%',
+    paddingHorizontal: spacing.md,
+    paddingBottom: spacing.md,
+    borderRadius: radius.lg,
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.border,
   },
   suggestionsWrap: {
     flexDirection: 'row',
@@ -895,6 +1013,21 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.border,
     backgroundColor: colors.cream,
+  },
+  postContextBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: spacing.sm + 2,
+    paddingVertical: 6,
+    borderRadius: radius.md,
+    backgroundColor: colors.beige,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.beigeDeep,
+  },
+  postContextText: {
+    flex: 1,
+    fontSize: 12,
   },
   attachmentArea: {
     gap: spacing.sm,

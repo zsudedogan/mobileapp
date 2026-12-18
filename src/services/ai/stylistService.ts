@@ -33,6 +33,7 @@ export type StylistRequest = {
 export type StylistReply = {
   text: string;
   suggestions?: string[];
+  inspirationQuery?: string;
   source: 'demo' | 'ai';
 };
 

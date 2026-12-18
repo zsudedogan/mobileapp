@@ -10,6 +10,7 @@ export type StylistMessage = {
   role: 'user' | 'stylist';
   text: string;
   suggestions?: string[];
+  inspirationQuery?: string;
   source?: 'demo' | 'ai';
   hasImage?: boolean;
   // Yalnızca aktif oturumda önizleme için; geçici dosya yolu AsyncStorage'a kaydedilmez.
@@ -142,6 +143,7 @@ export const useStylistStore = create<StylistState>()(
             role: 'stylist',
             text: reply.text,
             suggestions: reply.suggestions,
+            inspirationQuery: reply.inspirationQuery ?? question,
             source: reply.source,
             createdAt: new Date().toISOString(),
           };
