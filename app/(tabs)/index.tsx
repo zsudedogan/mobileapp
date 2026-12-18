@@ -14,6 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { EditPostModal } from '@/components/feed/EditPostModal';
 import { PostCard } from '@/components/feed/PostCard';
+import { QuizEntryCard } from '@/components/quiz';
 import { StoryBar } from '@/components/story';
 import { AppText, Button } from '@/components/ui';
 import { WeatherCard } from '@/components/weather/WeatherCard';
@@ -211,6 +212,8 @@ export default function HomeScreen() {
         </View>
 
         <WeatherCard refreshKey={weatherRefreshKey} />
+
+        <QuizEntryCard />
 
         <StoryBar rings={storyRings} />
 
